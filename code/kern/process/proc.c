@@ -309,7 +309,295 @@ put_pgdir(struct mm_struct *mm)
 
 
 
-//lab5 function2 YOUR CODE
+//lab5 function2 2413497
+
+// Release an unpublished address space or one whose last owner has detached.
+static void
+release_exec_mm(struct mm_struct *mm)
+{
+    assert(mm_count(mm) == 0);
+
+    // Give exit_mmap one range covering all user mappings. This makes its
+    // Sv39 teardown visit sibling page tables together, even if a segment
+    // allocation stopped halfway. The original VMAs stay owned by mm.
+    struct mm_struct user_pages = { .pgdir = mm->pgdir };
+    struct vma_struct user_range = { .vm_start = USERBASE, .vm_end = USERTOP };
+    list_init(&user_pages.mmap_list);
+    list_add(&user_pages.mmap_list, &user_range.list_link);
+    exit_mmap(&user_pages);
+
+    // exit_range leaves intermediate directories in place when their range
+    // includes holes. All their leaf tables have been released by this point.
+    for (uintptr_t addr = USERBASE; addr < USERTOP;
+         addr = ROUNDDOWN(addr, PDSIZE) + PDSIZE)
+    {
+        pde_t *pdep = &mm->pgdir[PDX1(addr)];
+        if (*pdep & PTE_V)
+        {
+            free_page(pde2page(*pdep));
+            *pdep = 0;
+        }
+    }
+    put_pgdir(mm);
+    mm_destroy(mm);
+}
+
+static int
+load_icode(unsigned char *binary, size_t size)
+{
+    assert(current->mm == NULL);
+
+    // The embedded file and a user-provided image can both be unaligned.
+    // Copy headers into aligned locals and bound the table before reading it.
+    enum { ELFCLASS64 = 2, ELFDATA2LSB = 1, EV_CURRENT = 1, ET_EXEC = 2, EM_RISCV = 243 };
+    struct elfhdr elf;
+    if (size < sizeof(elf))
+    {
+        return -E_INVAL_ELF;
+    }
+    memcpy(&elf, binary, sizeof(elf));
+    // elf.h stores the identification bytes after the magic in e_elf.
+    if (elf.e_magic != ELF_MAGIC || elf.e_elf[0] != ELFCLASS64 ||
+        elf.e_elf[1] != ELFDATA2LSB || elf.e_elf[2] != EV_CURRENT ||
+        elf.e_type != ET_EXEC || elf.e_machine != EM_RISCV ||
+        elf.e_version != EV_CURRENT || elf.e_ehsize != sizeof(elf) ||
+        elf.e_phentsize != sizeof(struct proghdr) ||
+        elf.e_phoff < sizeof(elf) || elf.e_phoff > size ||
+        elf.e_phnum > (size - elf.e_phoff) / sizeof(struct proghdr) ||
+        (elf.e_entry & 1))
+    {
+        return -E_INVAL_ELF;
+    }
+
+    struct mm_struct *mm = mm_create();
+    if (mm == NULL)
+    {
+        return -E_NO_MEM;
+    }
+    int ret = setup_pgdir(mm);
+    if (ret != 0)
+    {
+        mm_destroy(mm);
+        return ret;
+    }
+
+    const uintptr_t stack_bottom = USTACKTOP - USTACKSIZE;
+    bool entry_found = 0;
+    for (size_t i = 0; i < elf.e_phnum; i++)
+    {
+        struct proghdr ph;
+        memcpy(&ph, binary + elf.e_phoff + i * sizeof(ph), sizeof(ph));
+        if (ph.p_type != ELF_PT_LOAD)
+        {
+            continue;
+        }
+
+        // Use subtraction for the file and virtual bounds so a forged size
+        // cannot wrap an end address. Keep the entire stack range reserved.
+        ret = -E_INVAL_ELF;
+        if (ph.p_filesz > ph.p_memsz || ph.p_offset > size ||
+            ph.p_filesz > size - ph.p_offset)
+        {
+            goto failed;
+        }
+        if (ph.p_memsz == 0)
+        {
+            continue;
+        }
+        if (ph.p_va < USERBASE || ph.p_va >= stack_bottom ||
+            ph.p_memsz > stack_bottom - ph.p_va)
+        {
+            goto failed;
+        }
+
+        uint32_t vm_flags = 0;
+        uint32_t perm = PTE_U;
+        if (ph.p_flags & ELF_PF_R)
+        {
+            vm_flags |= VM_READ;
+            perm |= PTE_R;
+        }
+        if (ph.p_flags & ELF_PF_W)
+        {
+            vm_flags |= VM_WRITE;
+            perm |= PTE_R | PTE_W; // Sv39 requires R for a writable leaf.
+        }
+        uintptr_t end = ph.p_va + ph.p_memsz;
+        if (ph.p_flags & ELF_PF_X)
+        {
+            vm_flags |= VM_EXEC;
+            perm |= PTE_X;
+            if (ph.p_va <= elf.e_entry && elf.e_entry < end)
+            {
+                entry_found = 1;
+            }
+        }
+        if (vm_flags == 0)
+        {
+            goto failed;
+        }
+
+        // VMAs are page-aligned and cannot overlap. Check the complete range
+        // before insertion, including when a new segment encloses an old one.
+        uintptr_t page_start = ROUNDDOWN(ph.p_va, PGSIZE);
+        uintptr_t page_end = ROUNDUP(end, PGSIZE);
+        list_entry_t *list = &mm->mmap_list;
+        for (list_entry_t *le = list_next(list); le != list; le = list_next(le))
+        {
+            struct vma_struct *vma = le2vma(le, list_link);
+            if (vma->vm_start >= page_end)
+            {
+                break;
+            }
+            if (vma->vm_end > page_start)
+            {
+                goto failed;
+            }
+        }
+        ret = mm_map(mm, ph.p_va, ph.p_memsz, vm_flags, NULL);
+        if (ret != 0)
+        {
+            goto failed;
+        }
+
+        // Write through the kernel mapping so text can stay read-only in the
+        // user page table. Zeroing first covers BSS and the partial-page tails.
+        const unsigned char *src = binary + ph.p_offset;
+        size_t remaining = ph.p_filesz;
+        for (uintptr_t va = page_start; va < page_end; va += PGSIZE)
+        {
+            struct Page *page = pgdir_alloc_page(mm->pgdir, va, perm);
+            if (page == NULL)
+            {
+                ret = -E_NO_MEM;
+                goto failed;
+            }
+            unsigned char *dst = page2kva(page);
+            memset(dst, 0, PGSIZE);
+            if (remaining != 0)
+            {
+                size_t offset = (va == page_start) ? PGOFF(ph.p_va) : 0;
+                size_t count = PGSIZE - offset;
+                if (count > remaining)
+                {
+                    count = remaining;
+                }
+                memcpy(dst + offset, src, count);
+                src += count;
+                remaining -= count;
+            }
+        }
+    }
+    if (!entry_found)
+    {
+        ret = -E_INVAL_ELF;
+        goto failed;
+    }
+
+    // Reserve the stack VMA and back its top four pages for initial execution.
+    // The bottom page stays unmapped as a guard and other pages can grow on demand.
+    ret = mm_map(mm, stack_bottom, USTACKSIZE, VM_READ | VM_WRITE | VM_STACK, NULL);
+    if (ret != 0)
+    {
+        goto failed;
+    }
+    for (uintptr_t va = USTACKTOP - 4 * PGSIZE; va < USTACKTOP; va += PGSIZE)
+    {
+        struct Page *page = pgdir_alloc_page(mm->pgdir, va, PTE_U | PTE_R | PTE_W);
+        if (page == NULL)
+        {
+            ret = -E_NO_MEM;
+            goto failed;
+        }
+        memset(page2kva(page), 0, PGSIZE);
+    }
+
+    // Publish the new address space only once all its mappings are ready.
+    mm_count_inc(mm);
+    current->mm = mm;
+    current->pgdir = PADDR(mm->pgdir);
+    lsatp(current->pgdir);
+    flush_tlb();
+    asm volatile("fence.i" ::: "memory");
+
+    // sret consumes SPP and SPIE. SUM remains set so system calls can copy
+    // user buffers, and SIE stays clear during the assembly restore sequence.
+    struct trapframe *tf = current->tf;
+    uintptr_t status = tf->status;
+    memset(tf, 0, sizeof(*tf));
+    tf->gpr.sp = USTACKTOP;
+    tf->epc = elf.e_entry;
+    tf->status = (status & ~(SSTATUS_SPP | SSTATUS_SIE)) | SSTATUS_SPIE | SSTATUS_SUM;
+    return 0;
+
+failed:
+    release_exec_mm(mm);
+    return ret;
+}
+
+int
+do_execve(const char *name, size_t len, unsigned char *binary, size_t size)
+{
+    struct mm_struct *old_mm = current->mm;
+    bool replacing = old_mm != NULL;
+    char proc_name[PROC_NAME_LEN + 1] = {0};
+    if (len > PROC_NAME_LEN)
+    {
+        len = PROC_NAME_LEN;
+    }
+    if (len != 0 && !copy_from_user(old_mm, proc_name, name, len, 0))
+    {
+        return -E_INVAL;
+    }
+
+    struct Page *image_pages = NULL;
+    size_t image_npages = 0;
+    if (replacing)
+    {
+        // SYS_exec can point into the very image we are about to unmap. Use
+        // whole pages for the snapshot, whose size need not be a power of two.
+        if (!user_mem_check(old_mm, (uintptr_t)binary, size, 0))
+        {
+            return -E_INVAL;
+        }
+        image_npages = ROUNDUP(size, PGSIZE) / PGSIZE;
+        image_pages = alloc_pages(image_npages);
+        if (image_pages == NULL)
+        {
+            return -E_NO_MEM;
+        }
+        unsigned char *image = page2kva(image_pages);
+        memcpy(image, binary, size);
+        binary = image;
+
+        // Switch away before releasing any page table the CPU could still use.
+        bool intr_flag;
+        local_intr_save(intr_flag);
+        current->mm = NULL;
+        current->pgdir = boot_pgdir_pa;
+        lsatp(boot_pgdir_pa);
+        flush_tlb();
+        int users = mm_count_dec(old_mm);
+        local_intr_restore(intr_flag);
+        if (users == 0)
+        {
+            release_exec_mm(old_mm);
+        }
+    }
+
+    int ret = load_icode(binary, size);
+    if (image_pages != NULL)
+    {
+        free_pages(image_pages, image_npages);
+    }
+    if (ret != 0)
+    {
+        // After replacing an image there is no user context to return to.
+        return replacing ? do_exit(ret) : ret;
+    }
+    set_proc_name(current, proc_name);
+    return 0;
+}
 
 
 //lab5 function3 YOUR CODE
@@ -432,7 +720,144 @@ do_kill(int pid)
 #define KERNEL_EXECVE2(x, xstart, xsize) __KERNEL_EXECVE2(x, xstart, xsize)
 
 
-//lab5 function2 YOUR CODE
+//lab5 function2 2413497
+
+static int
+kernel_execve(const char *name, unsigned char *binary, size_t size)
+{
+    // The kernel thread runs below this reserved trap frame. The trap return
+    // code will use the address just above it as the next kernel stack top.
+    struct trapframe *tf = (struct trapframe *)(current->kstack + KSTACKSIZE) - 1;
+    memset(tf, 0, sizeof(*tf));
+    tf->status = read_csr(sstatus);
+    current->tf = tf;
+
+    int ret = do_execve(name, strlen(name), binary, size);
+    if (ret != 0)
+    {
+        return ret;
+    }
+
+    // __trapret sets sscratch for the next trap from user mode. Keep
+    // interrupts disabled until sret switches the privilege level and stack.
+    intr_disable();
+    forkrets(tf);
+    panic("forkrets returned during kernel_execve");
+}
+
+static int
+user_main(void *arg)
+{
+    (void)arg;
+#ifdef TEST
+    return KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE);
+#else
+    return KERNEL_EXECVE(exit);
+#endif
+}
+
+int
+do_wait(int pid, int *code_store)
+{
+    if (pid < 0)
+    {
+        return -E_BAD_PROC;
+    }
+
+    for (;;)
+    {
+        // do_exit and do_kill use the same interrupt protection. Keep the
+        // child check and the transition to WT_CHILD in one critical section.
+        bool intr_flag;
+        local_intr_save(intr_flag);
+        if (current->flags & PF_EXITING)
+        {
+            local_intr_restore(intr_flag);
+            return do_exit(-E_KILLED);
+        }
+
+        struct proc_struct *child;
+        if (pid > 0)
+        {
+            child = find_proc(pid);
+            if (child == NULL || child->parent != current)
+            {
+                local_intr_restore(intr_flag);
+                return -E_BAD_PROC;
+            }
+        }
+        else
+        {
+            child = current->cptr;
+            if (child == NULL)
+            {
+                local_intr_restore(intr_flag);
+                return -E_BAD_PROC;
+            }
+            while (child != NULL && child->state != PROC_ZOMBIE)
+            {
+                child = child->optr;
+            }
+        }
+
+        if (child == NULL || child->state != PROC_ZOMBIE)
+        {
+            current->state = PROC_SLEEPING;
+            current->wait_state = WT_CHILD;
+            schedule();
+            local_intr_restore(intr_flag);
+            continue;
+        }
+
+        // The caller can retry with a valid pointer if the write fails. Keep
+        // the child registered until its exit code has been delivered.
+        if (code_store != NULL && !copy_to_user(current->mm, code_store,
+                                                &child->exit_code, sizeof(*code_store)))
+        {
+            local_intr_restore(intr_flag);
+            return -E_INVAL;
+        }
+        unhash_proc(child);
+        remove_links(child);
+        local_intr_restore(intr_flag);
+        put_kstack(child);
+        kfree(child);
+        return 0;
+    }
+}
+
+static int
+init_main(void *arg)
+{
+    (void)arg;
+    size_t free_pages_before = nr_free_pages();
+    size_t allocated_before = kallocated();
+
+    int pid = kernel_thread(user_main, NULL, 0);
+    if (pid <= 0)
+    {
+        panic("could not create user_main: %e", pid);
+    }
+
+    // do_exit reparents orphaned descendants to init, so wait until the
+    // entire process tree has been reaped before comparing resource counts.
+    int ret;
+    while ((ret = do_wait(0, NULL)) == 0)
+    {
+        schedule();
+    }
+    assert(ret == -E_BAD_PROC);
+    cprintf("all user-mode processes have quit.\n");
+    assert(initproc->cptr == NULL && nr_process == 2);
+    assert(nr_free_pages() == free_pages_before);
+    assert(kallocated() == allocated_before);
+    cprintf("init check memory pass.\n");
+
+    for (;;)
+    {
+        schedule();
+    }
+}
 
 //lab4 2413497
 void
