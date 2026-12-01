@@ -127,6 +127,85 @@ trap() 已负责安装本次 current->tf 和处理返回用户态前的调度。
 | 源码与编译核对 | `syscall()` 已有函数体，模块标记仍显示 `YOUR CODE`。VS Code 对若干符号画出红线。 | 按要求核对学号标记，以 WSL 的交叉编译结果判断这些符号是否有编译问题。`syscall.o` 强制重编译通过。 |
 
 
+## 功能模块二：创建加载第一个用户进程
+
+**负责人** 2413497-姚嘉乐
+
+### 一、Spec（设计依据）
+
+**1. 输入与调用条件**
+
+- 从个人分支的前置迁移提交 `9ccbf07` 出发。`proc_init()` 已把 `init_main()` 设为 `initproc` 的入口，`alloc_proc()`、`kernel_thread()` 和调度路径可以直接使用。
+- 启动路径从内嵌 ELF 取程序。用户态 `exec` 的程序名和 ELF 内容也可能来自当前用户地址空间，换页表前要保存还需读取的数据。
+
+**2. 输出与处理过程**
+
+- 按 `elf.h` 的程序头建立用户页映射，复制文件中的有效数据并清零段尾。只有装载所需的映射准备好后，才切换到新页表。首个用户进程的 Trap 帧记录 ELF 入口和用户栈顶，并按 U 态返回设置 `sstatus`。
+- 按等待条件区分无匹配子进程、子进程仍在运行和子进程已退出。检查和进入 `WT_CHILD` 睡眠在同一关中断区间内完成。退出码成功写回后，父进程才回收子进程。
+
+**3. 修改范围与验收**
+
+- 补全 [`proc.c`](../code/kern/process/proc.c) 中剩余两处 `lab5 function2` 标记下的六个函数，将标记填为 `2413497`。
+- 先交叉编译 `proc.o`，再用 `hello`、`testbss`、`exit`、`badarg` 分别核对首次进入用户态、装载和清零、退出码回收、非法写回后的重试。
+
+### 二、最终提示词
+
+以下是实际发送给实现助手的最终提示词。
+
+```text
+[PROMPT]
+
+在当前工作区的 code/kern/process/proc.c 中完成 Lab5 功能模块二，实现首个用户程序的装载、进入用户态和子进程回收。直接编辑两处剩余的 //lab5 function2 YOUR CODE，将标记中的 YOUR CODE 替换为 2413497，并检查改动和 proc.o 的编译结果。积极且尽可能详细的使用注释，维护代码的良好可读性。
+
+[RELY]
+
+- 已有 alloc_proc()、kernel_thread()、proc_init() 和调度代码。proc_init() 已将 init_main 设为 initproc 的入口。
+- ELF 格式以 elf.h 为准。地址空间管理复用 mm_create、setup_pgdir、mm_map、pgdir_alloc_page、exit_mmap、put_pgdir 和 mm_destroy。
+- 首次进入用户态复用 forkrets → __trapret → sret。测试选择沿用 KERNEL_EXECVE、KERNEL_EXECVE2 和 Makefile 提供的 TEST、TESTSTART、TESTSIZE。
+- 等待和回收沿用 WT_CHILD、PROC_ZOMBIE、PF_EXITING，以及现有的 do_exit、wakeup_proc、unhash_proc 和 remove_links。
+
+[GUARANTEE]
+
+按以下签名实现六个函数。
+
+static int load_icode(unsigned char *binary, size_t size);
+int do_execve(const char *name, size_t len, unsigned char *binary, size_t size);
+int do_wait(int pid, int *code_store);
+static int kernel_execve(const char *name, unsigned char *binary, size_t size);
+static int user_main(void *arg);
+static int init_main(void *arg);
+
+[SPECIFICATION]
+
+实现单元一  load_icode()
+Pre-Condition  binary 和 size 描述可读的 ELF 映像，当前进程已有可填写的 Trap 帧。
+Post-Condition  校验 ELF 头和可加载段的范围，按段的虚拟地址和权限建立映射。复制 p_filesz 字节，将剩余到 p_memsz 的部分清零。建立用户栈并启用新地址空间。Trap 帧的 epc 取 e_entry，sp 取 USTACKTOP，清除 SPP 和 SIE，设置 SPIE，保留内核访问用户页所需的 SUM。装载失败时回收已取得的资源。
+
+实现单元二  do_execve()
+Pre-Condition  当前进程可以经内核启动路径或系统调用传入程序名和 ELF 映像。
+Post-Condition  检查用户来源的参数，在解除旧映射前保存后续装载所需的数据。按引用计数释放旧地址空间，调用 load_icode()。成功后更新进程名并返回 0。若旧映像已解除而新映像装载失败，进入进程退出流程。
+
+实现单元三  kernel_execve()
+Pre-Condition  当前线程在 S 态，使用内核镜像中的用户 ELF。
+Post-Condition  为当前进程内核栈顶的 Trap 帧准备装载上下文，调用 do_execve()。成功后把该帧交给 forkrets()，通过 sret 从 ELF 入口开始执行。
+
+实现单元四  user_main()
+Pre-Condition  由 init_main 创建的过渡内核线程已开始执行。
+Post-Condition  有 TEST 配置时用 KERNEL_EXECVE2 启动指定程序，普通启动用 KERNEL_EXECVE(exit)。
+
+实现单元五  do_wait()
+Pre-Condition  pid 为 0 时等待任一子进程，pid 为正时等待指定的直属子进程。code_store 可以为 NULL。
+Post-Condition
+- 找不到匹配子进程或 pid 为负时，返回 -E_BAD_PROC。
+- 有匹配子进程但还未退出时，以 WT_CHILD 睡眠，唤醒后重新检查。检查和入睡之间要避免漏掉子进程退出。收到 PF_EXITING 时走退出流程。
+- 找到僵尸子进程时，先检查并写回退出码，再解除进程登记并释放内核栈和 PCB，返回 0。写回地址非法时返回错误，保留子进程供下次等待。
+
+实现单元六  init_main()
+Pre-Condition  initproc 由 proc_init 创建并得到调度。
+Post-Condition  记录创建用户线程前的空闲页和内核分配量，创建运行 user_main 的线程，循环等待并回收子进程。回收完成后核对资源计数，按评分脚本输出收尾信息，随后继续调度。
+```
+
+
 ## 功能模块四：其余系统调用功能
 
 **负责人：** 2410690-王睿瑜

@@ -96,7 +96,7 @@ alloc_proc(void)
         return NULL;
     }
 
-    // Clear runtime state, including the exit, wait, and process tree fields.
+    // 清零运行时状态，包括退出码、等待状态和进程树链接。
     memset(proc, 0, sizeof(*proc));
     proc->state = PROC_UNINIT;
     proc->pid = -1;
@@ -311,23 +311,22 @@ put_pgdir(struct mm_struct *mm)
 
 //lab5 function2 2413497
 
-// Release an unpublished address space or one whose last owner has detached.
+// 回收尚未启用或已无进程引用的地址空间。
 static void
 release_exec_mm(struct mm_struct *mm)
 {
     assert(mm_count(mm) == 0);
 
-    // Give exit_mmap one range covering all user mappings. This makes its
-    // Sv39 teardown visit sibling page tables together, even if a segment
-    // allocation stopped halfway. The original VMAs stay owned by mm.
+    // 用一个覆盖整个用户空间的范围调用 exit_mmap，确保 Sv39 回收时能一并
+    // 遍历同一目录下的页表，包括装载中途分配的页表。原有 VMA 仍由 mm 管理。
     struct mm_struct user_pages = { .pgdir = mm->pgdir };
     struct vma_struct user_range = { .vm_start = USERBASE, .vm_end = USERTOP };
     list_init(&user_pages.mmap_list);
     list_add(&user_pages.mmap_list, &user_range.list_link);
     exit_mmap(&user_pages);
 
-    // exit_range leaves intermediate directories in place when their range
-    // includes holes. All their leaf tables have been released by this point.
+    // exit_range 遇到映射空洞时会保留中间级页目录。此时其下的末级页表
+    // 已经回收，可以释放剩余的中间级目录页。
     for (uintptr_t addr = USERBASE; addr < USERTOP;
          addr = ROUNDDOWN(addr, PDSIZE) + PDSIZE)
     {
@@ -347,8 +346,8 @@ load_icode(unsigned char *binary, size_t size)
 {
     assert(current->mm == NULL);
 
-    // The embedded file and a user-provided image can both be unaligned.
-    // Copy headers into aligned locals and bound the table before reading it.
+    // 内嵌映像和用户传入的映像都可能未对齐。先把头部复制到对齐的局部变量，
+    // 并在读取程序头表前校验整个表的范围。
     enum { ELFCLASS64 = 2, ELFDATA2LSB = 1, EV_CURRENT = 1, ET_EXEC = 2, EM_RISCV = 243 };
     struct elfhdr elf;
     if (size < sizeof(elf))
@@ -356,7 +355,7 @@ load_icode(unsigned char *binary, size_t size)
         return -E_INVAL_ELF;
     }
     memcpy(&elf, binary, sizeof(elf));
-    // elf.h stores the identification bytes after the magic in e_elf.
+    // elf.h 将魔数之后的 ELF 标识字节放在 e_elf 数组中。
     if (elf.e_magic != ELF_MAGIC || elf.e_elf[0] != ELFCLASS64 ||
         elf.e_elf[1] != ELFDATA2LSB || elf.e_elf[2] != EV_CURRENT ||
         elf.e_type != ET_EXEC || elf.e_machine != EM_RISCV ||
@@ -392,8 +391,8 @@ load_icode(unsigned char *binary, size_t size)
             continue;
         }
 
-        // Use subtraction for the file and virtual bounds so a forged size
-        // cannot wrap an end address. Keep the entire stack range reserved.
+        // 用剩余长度校验文件范围和虚拟地址范围，避免计算末地址时溢出。
+        // 为用户栈及其守卫页保留完整的地址区间。
         ret = -E_INVAL_ELF;
         if (ph.p_filesz > ph.p_memsz || ph.p_offset > size ||
             ph.p_filesz > size - ph.p_offset)
@@ -420,7 +419,7 @@ load_icode(unsigned char *binary, size_t size)
         if (ph.p_flags & ELF_PF_W)
         {
             vm_flags |= VM_WRITE;
-            perm |= PTE_R | PTE_W; // Sv39 requires R for a writable leaf.
+            perm |= PTE_R | PTE_W; // Sv39 要求可写的叶页表项同时置读权限位。
         }
         uintptr_t end = ph.p_va + ph.p_memsz;
         if (ph.p_flags & ELF_PF_X)
@@ -437,8 +436,8 @@ load_icode(unsigned char *binary, size_t size)
             goto failed;
         }
 
-        // VMAs are page-aligned and cannot overlap. Check the complete range
-        // before insertion, including when a new segment encloses an old one.
+        // VMA 按页对齐且互不重叠。插入前检查整个区间，覆盖新段完全包含
+        // 已有段的情况。
         uintptr_t page_start = ROUNDDOWN(ph.p_va, PGSIZE);
         uintptr_t page_end = ROUNDUP(end, PGSIZE);
         list_entry_t *list = &mm->mmap_list;
@@ -460,8 +459,8 @@ load_icode(unsigned char *binary, size_t size)
             goto failed;
         }
 
-        // Write through the kernel mapping so text can stay read-only in the
-        // user page table. Zeroing first covers BSS and the partial-page tails.
+        // 通过内核映射写入页面，用户页表中的代码段仍可保持只读。
+        // 先清零整页，再复制文件内容，使 BSS 和页内未使用的字节都为零。
         const unsigned char *src = binary + ph.p_offset;
         size_t remaining = ph.p_filesz;
         for (uintptr_t va = page_start; va < page_end; va += PGSIZE)
@@ -494,14 +493,17 @@ load_icode(unsigned char *binary, size_t size)
         goto failed;
     }
 
-    // Reserve the stack VMA and back its top four pages for initial execution.
-    // The bottom page stays unmapped as a guard and other pages can grow on demand.
-    ret = mm_map(mm, stack_bottom, USTACKSIZE, VM_READ | VM_WRITE | VM_STACK, NULL);
+    // 栈底守卫页留在 VMA 和页表之外，可用栈区从紧接其上的一页开始。
+    // 这里用 VMA 边界保护守卫页。VM_STACK 会让 user_mem_check 额外
+    // 拒绝写入 VMA 的第一页，而该页属于可用栈区。
+    const uintptr_t stack_start = stack_bottom + PGSIZE;
+    ret = mm_map(mm, stack_start, USTACKTOP - stack_start, VM_READ | VM_WRITE, NULL);
     if (ret != 0)
     {
         goto failed;
     }
-    for (uintptr_t va = USTACKTOP - 4 * PGSIZE; va < USTACKTOP; va += PGSIZE)
+    // 进入用户态前映射并清零全部可用栈页，权限为用户态可读写。
+    for (uintptr_t va = stack_start; va < USTACKTOP; va += PGSIZE)
     {
         struct Page *page = pgdir_alloc_page(mm->pgdir, va, PTE_U | PTE_R | PTE_W);
         if (page == NULL)
@@ -512,7 +514,7 @@ load_icode(unsigned char *binary, size_t size)
         memset(page2kva(page), 0, PGSIZE);
     }
 
-    // Publish the new address space only once all its mappings are ready.
+    // 等所有映射建立成功后，再提交并启用新的地址空间。
     mm_count_inc(mm);
     current->mm = mm;
     current->pgdir = PADDR(mm->pgdir);
@@ -520,8 +522,8 @@ load_icode(unsigned char *binary, size_t size)
     flush_tlb();
     asm volatile("fence.i" ::: "memory");
 
-    // sret consumes SPP and SPIE. SUM remains set so system calls can copy
-    // user buffers, and SIE stays clear during the assembly restore sequence.
+    // sret 根据 SPP 返回用户态，并从 SPIE 恢复中断状态。保留 SUM 供系统调用
+    // 访问用户缓冲区，清除 SIE 以免恢复寄存器时被中断打断。
     struct trapframe *tf = current->tf;
     uintptr_t status = tf->status;
     memset(tf, 0, sizeof(*tf));
@@ -554,8 +556,8 @@ do_execve(const char *name, size_t len, unsigned char *binary, size_t size)
     size_t image_npages = 0;
     if (replacing)
     {
-        // SYS_exec can point into the very image we are about to unmap. Use
-        // whole pages for the snapshot, whose size need not be a power of two.
+        // SYS_exec 传入的映像可能位于即将解除的用户映射中。按实际需要的
+        // 页数分配缓冲区，先复制映像再解除旧映射。
         if (!user_mem_check(old_mm, (uintptr_t)binary, size, 0))
         {
             return -E_INVAL;
@@ -570,7 +572,7 @@ do_execve(const char *name, size_t len, unsigned char *binary, size_t size)
         memcpy(image, binary, size);
         binary = image;
 
-        // Switch away before releasing any page table the CPU could still use.
+        // 先让 CPU 切回启动页表，再释放旧页表。
         bool intr_flag;
         local_intr_save(intr_flag);
         current->mm = NULL;
@@ -592,7 +594,7 @@ do_execve(const char *name, size_t len, unsigned char *binary, size_t size)
     }
     if (ret != 0)
     {
-        // After replacing an image there is no user context to return to.
+        // 旧映像已解除时，装载失败必须退出进程。
         return replacing ? do_exit(ret) : ret;
     }
     set_proc_name(current, proc_name);
@@ -725,8 +727,8 @@ do_kill(int pid)
 static int
 kernel_execve(const char *name, unsigned char *binary, size_t size)
 {
-    // The kernel thread runs below this reserved trap frame. The trap return
-    // code will use the address just above it as the next kernel stack top.
+    // 内核线程在预留的陷阱帧下方运行。陷阱返回代码会将帧上方的地址
+    // 作为下一次从用户态进入内核时的内核栈顶。
     struct trapframe *tf = (struct trapframe *)(current->kstack + KSTACKSIZE) - 1;
     memset(tf, 0, sizeof(*tf));
     tf->status = read_csr(sstatus);
@@ -738,8 +740,8 @@ kernel_execve(const char *name, unsigned char *binary, size_t size)
         return ret;
     }
 
-    // __trapret sets sscratch for the next trap from user mode. Keep
-    // interrupts disabled until sret switches the privilege level and stack.
+    // __trapret 为下一次用户态陷阱设置 sscratch。保持中断关闭，直到
+    // sret 完成返回用户态。
     intr_disable();
     forkrets(tf);
     panic("forkrets returned during kernel_execve");
@@ -766,8 +768,8 @@ do_wait(int pid, int *code_store)
 
     for (;;)
     {
-        // do_exit and do_kill use the same interrupt protection. Keep the
-        // child check and the transition to WT_CHILD in one critical section.
+        // do_exit 和 do_kill 使用同样的关中断保护。将子进程检查和进入
+        // WT_CHILD 等待状态放在同一临界区，避免错过退出唤醒。
         bool intr_flag;
         local_intr_save(intr_flag);
         if (current->flags & PF_EXITING)
@@ -809,8 +811,8 @@ do_wait(int pid, int *code_store)
             continue;
         }
 
-        // The caller can retry with a valid pointer if the write fails. Keep
-        // the child registered until its exit code has been delivered.
+        // 退出码成功写回后才注销子进程。写回失败时保留子进程，调用者
+        // 可换用合法地址再次等待。
         if (code_store != NULL && !copy_to_user(current->mm, code_store,
                                                 &child->exit_code, sizeof(*code_store)))
         {
@@ -839,8 +841,7 @@ init_main(void *arg)
         panic("could not create user_main: %e", pid);
     }
 
-    // do_exit reparents orphaned descendants to init, so wait until the
-    // entire process tree has been reaped before comparing resource counts.
+    // do_exit 会将孤儿进程交给 init。等待所有后代都被回收后再核对资源计数。
     int ret;
     while ((ret = do_wait(0, NULL)) == 0)
     {
