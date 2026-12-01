@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <unistd.h>
+#include <riscv.h>
 
 /* ------------- process/thread mechanism design&implementation -------------
 (an simplified Linux process/thread mechanism )
@@ -81,10 +82,29 @@ static int nr_process = 0;
 void kernel_thread_entry(void);
 void forkrets(struct trapframe *tf);
 void switch_to(struct context *from, struct context *to);
+static int init_main(void *arg);
 
-//lab4 请补充你在lab4中的代码
+//lab4 2413497
 
-//lab5 function2 YOUR CODE update alloc_proc
+//lab5 function2 2413497 update alloc_proc
+static struct proc_struct *
+alloc_proc(void)
+{
+    struct proc_struct *proc = kmalloc(sizeof(*proc));
+    if (proc == NULL)
+    {
+        return NULL;
+    }
+
+    // Clear runtime state, including the exit, wait, and process tree fields.
+    memset(proc, 0, sizeof(*proc));
+    proc->state = PROC_UNINIT;
+    proc->pid = -1;
+    proc->pgdir = boot_pgdir_pa;
+    list_init(&proc->list_link);
+    list_init(&proc->hash_link);
+    return proc;
+}
 
 
 // set_proc_name - set the name of proc
@@ -228,7 +248,18 @@ find_proc(int pid)
     return NULL;
 }
 
-//lab5 function2 YOUR CODE update kernel_thread
+//lab5 function2 2413497 update kernel_thread
+int
+kernel_thread(int (*fn)(void *), void *arg, uint32_t clone_flags)
+{
+    struct trapframe tf;
+    memset(&tf, 0, sizeof(tf));
+    tf.gpr.s0 = (uintptr_t)fn;
+    tf.gpr.s1 = (uintptr_t)arg;
+    tf.epc = (uintptr_t)kernel_thread_entry;
+    tf.status = (read_csr(sstatus) | SSTATUS_SPP | SSTATUS_SPIE) & ~SSTATUS_SIE;
+    return do_fork(clone_flags | CLONE_VM, 0, &tf);
+}
 
 
 // setup_kstack - alloc pages with size KSTACKPAGE as process kernel stack
@@ -403,5 +434,64 @@ do_kill(int pid)
 
 //lab5 function2 YOUR CODE
 
+//lab4 2413497
+void
+proc_init(void)
+{
+    const char idle_name[PROC_NAME_LEN + 1] = "idle";
+    const char init_name[PROC_NAME_LEN + 1] = "init";
 
+    list_init(&proc_list);
+    for (int i = 0; i < HASH_LIST_SIZE; i++)
+    {
+        list_init(&hash_list[i]);
+    }
 
+    idleproc = alloc_proc();
+    assert(idleproc != NULL);
+    idleproc->pid = 0;
+    idleproc->state = PROC_RUNNABLE;
+    idleproc->kstack = (uintptr_t)bootstack;
+    idleproc->need_resched = 1;
+    set_proc_name(idleproc, idle_name);
+    nr_process = 1;
+    current = idleproc;
+
+    int pid = kernel_thread(init_main, NULL, 0);
+    assert(pid > 0);
+    initproc = find_proc(pid);
+    assert(initproc != NULL);
+    set_proc_name(initproc, init_name);
+}
+
+void
+proc_run(struct proc_struct *proc)
+{
+    if (proc != current)
+    {
+        bool intr_flag;
+        local_intr_save(intr_flag);
+        struct proc_struct *prev = current;
+        current = proc;
+
+        uintptr_t satp = ((uintptr_t)SATP_MODE_SV39 << 60)
+                         | (proc->pgdir >> RISCV_PGSHIFT);
+        write_csr(satp, satp);
+        flush_tlb();
+        switch_to(&prev->context, &proc->context);
+
+        local_intr_restore(intr_flag);
+    }
+}
+
+void
+cpu_idle(void)
+{
+    while (1)
+    {
+        if (current->need_resched)
+        {
+            schedule();
+        }
+    }
+}
