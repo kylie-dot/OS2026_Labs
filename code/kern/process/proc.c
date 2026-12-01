@@ -305,7 +305,42 @@ put_pgdir(struct mm_struct *mm)
     free_page(kva2page(mm->pgdir));
 }
 
-//lab5 function3 YOUR CODE update copy_mm
+//lab5 function3 2411333 update copy_mm
+static int
+copy_mm(uint32_t clone_flags, struct proc_struct *proc)
+{
+    struct mm_struct *oldmm = current->mm;
+    if (oldmm == NULL) return 0;
+    if (clone_flags & CLONE_VM)
+    {
+        mm_count_inc(oldmm);
+        proc->mm = oldmm;
+        proc->pgdir = PADDR(oldmm->pgdir);
+        return 0;
+    }
+    struct mm_struct *mm = mm_create();
+    if (mm == NULL) return -E_NO_MEM;
+    if (setup_pgdir(mm) != 0)
+    {
+        mm_destroy(mm);
+        return -E_NO_MEM;
+    }
+    lock_mm(oldmm);
+    int ret = dup_mmap(mm, oldmm);
+    unlock_mm(oldmm);
+    if (ret != 0)
+    {
+        // dup_mmap 已插入的 VMA 也覆盖分配失败处，可统一逆序回收。
+        exit_mmap(mm);
+        put_pgdir(mm);
+        mm_destroy(mm);
+        return ret;
+    }
+    mm_count_inc(mm);
+    proc->mm = mm;
+    proc->pgdir = PADDR(mm->pgdir);
+    return 0;
+}
 
 
 
@@ -602,7 +637,46 @@ do_execve(const char *name, size_t len, unsigned char *binary, size_t size)
 }
 
 
-//lab5 function3 YOUR CODE
+//lab5 function3 2411333
+static void
+copy_thread(struct proc_struct *proc, uintptr_t stack, struct trapframe *tf)
+{
+    proc->tf = (struct trapframe *)(proc->kstack + KSTACKSIZE) - 1;
+    *proc->tf = *tf;
+    proc->tf->gpr.a0 = 0;
+    if (stack != 0) proc->tf->gpr.sp = stack;
+    else if (proc->tf->gpr.sp == 0) proc->tf->gpr.sp = (uintptr_t)proc->tf;
+    proc->context.ra = (uintptr_t)forkret;
+    proc->context.sp = (uintptr_t)proc->tf;
+}
+
+int
+do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf)
+{
+    if (nr_process >= MAX_PROCESS) return -E_NO_FREE_PROC;
+    struct proc_struct *proc = alloc_proc();
+    if (proc == NULL) return -E_NO_MEM;
+    proc->parent = current;
+    assert(current->wait_state == 0);
+    int ret = setup_kstack(proc);
+    if (ret != 0) goto bad_proc;
+    ret = copy_mm(clone_flags, proc);
+    if (ret != 0) goto bad_kstack;
+    copy_thread(proc, stack, tf);
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    proc->pid = get_pid();
+    hash_proc(proc);
+    set_links(proc); // set_links 内部已经递增 nr_process。
+    local_intr_restore(intr_flag);
+    wakeup_proc(proc);
+    return proc->pid;
+bad_kstack:
+    put_kstack(proc);
+bad_proc:
+    kfree(proc);
+    return ret;
+}
 
 
 //lab5 function4 2410690
