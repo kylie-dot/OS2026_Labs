@@ -52,20 +52,31 @@
 
 ## 三、实验整体逻辑分析
 
-### 2.1 本章节的逻辑主线
+### 3.1 本章节的逻辑主线
 
-[请用自己的话描述本章实验的核心主线，例如：
-- 本章围绕哪个核心主题展开？（例如：用户进程管理、虚拟内存、文件系统等）
-- 整个实验解决什么问题？（例如：如何让用户程序运行在操作系统之上）]
+Lab4 已经能创建并调度内核线程。Lab5 在这个基础上让第一个用户程序拥有自己的用户地址空间和用户栈，从 U 态开始执行，并通过系统调用请求内核服务。用户进程随后可以创建子进程、等待退出码，内核负责记录退出状态并完成资源回收。
 
-### 2.2 功能的逐步实现
+`kern_init()` 先初始化物理内存、Trap 入口和虚拟内存，再由 `proc_init()` 建立 `idleproc` 和 `initproc`。进入空闲循环后，调度器选中 `initproc`，由它创建执行 `user_main()` 的过渡内核线程。`user_main()` 选中嵌入镜像的 ELF，`load_icode()` 装好用户代码、数据和栈，再借助 Lab3 的 Trap 返回路径进入用户态。此后用户程序发出的 `ecall` 还会通过同一套 Trap 机制返回内核。
 
-[说明本章实验是按照什么顺序逐步实现各个功能的，以及为什么要按这个顺序，例如：
+```text
+kern_init → pmm_init → pic_init → idt_init → vmm_init → proc_init
+          → clock_init → intr_enable → cpu_idle → schedule → proc_run → switch_to
+          → forkret → forkrets → __trapret → sret → kernel_thread_entry → init_main
+init_main → kernel_thread(user_main) → 调度到 user_main
+          → kernel_execve → do_execve → load_icode
+          → forkrets → __trapret → sret → 用户态 _start
+用户态 ecall → Trap → 系统调用分发 → fork / exit / wait 等内核处理
+子进程 exit → 记录退出码并唤醒父进程 → 父进程 wait → 回收子进程
+```
 
-1. 首先实现**功能A** → 为什么首先实现这个？（例如：建立系统调用接口是后续所有用户态功能的基础）
-2. 接着再完善**功能B** → 为什么接着实现这个？（例如：有了系统调用后，需要能够加载和启动第一个用户进程）
-3. 然后完成**功能C** → 为什么然后实现这个？（例如：有了第一个进程后，需要实现进程复制功能）
-4. 最后补充了**功能D** → 为什么最后实现这个？（例如：最后完善进程退出和清理机制，形成完整闭环）]
+### 3.2 功能的逐步实现
+
+1. **功能模块一**建立 U 态与 S 态之间的系统调用通路。Trap 入口保存用户现场，分发器根据系统调用号选择处理函数，再把返回值写回 `a0`。首次启动和运行中的陷阱返回共用汇编恢复路径。
+2. **功能模块二**实现用户程序装载与等待。先给过渡内核线程建立用户映像，再把 ELF 入口和用户栈顶写入 Trap 帧，通过 `sret` 启动第一个用户程序。`do_wait()` 负责等待子进程并回收剩余资源。
+3. **功能模块三**实现进程复制。`do_fork()` 在创建子进程执行现场的同时安排地址空间复制，使父子从同一条系统调用返回到各自的运行现场，并分别获得子 PID 和 `0`。
+4. **功能模块四**完善退出、主动让出 CPU 和终止请求。以 `exit` 用例为例，子进程退出时先释放用户地址空间、记录退出码并唤醒父进程。父进程通过 `waitpid()` 取得退出码，最后释放子进程的内核栈和 PCB。
+
+为了便于协作，小组实际实现时按模块接口并行开发，最后统一进行完整测试。
 
 ---
 
@@ -190,6 +201,92 @@ trap() 已负责安装本次 current->tf 和处理返回用户态前的调度。
 | 接口复核 | 审查时需要确认 `do_pgfault()` 的第二个参数。 | 对照小组契约确认直接传递 RISC-V 异常号，保留现有调用。 |
 | 源码与编译核对 | `syscall()` 已有函数体，模块标记仍显示 `YOUR CODE`。VS Code 对若干符号画出红线。 | 按要求核对学号标记，以 WSL 的交叉编译结果判断这些符号是否有编译问题。`syscall.o` 强制重编译通过。 |
 
+### 功能模块二：创建加载第一个用户进程
+
+**负责人** 2413497-姚嘉乐
+
+#### 模块功能描述
+
+这一模块接在 Lab4 的线程创建和调度之后。`proc_init()` 创建 `initproc` 后，`init_main()` 启动一个执行 `user_main()` 的内核线程。`user_main()` 在普通启动时选择内嵌的 `exit`，在 `TEST` 配置下选择评分指定的 ELF。
+
+```text
+proc_init → init_main → kernel_thread(user_main)
+user_main → kernel_execve → do_execve → load_icode
+          → forkrets → __trapret → sret → 用户态 _start
+子进程退出 → do_exit 标记僵尸并唤醒父进程 → do_wait 写回和回收
+```
+
+**装载与地址空间替换。** `load_icode()` 检查 ELF 头与程序头的边界，按 `PT_LOAD` 的虚拟地址和权限创建 VMA 及页映射。它通过内核映射把 `p_filesz` 对应的文件内容复制到目标页，把段内剩余空间清零，供 BSS 等区域使用。用户栈预留 256 页，栈底 1 页留作守卫页，其余 255 页建立 VMA 和用户读写映射。待可加载段和初始栈都准备好后，才启用新页表。`do_execve()` 在解除旧映射前暂存后续还要读取的用户 ELF，按引用计数处理旧地址空间，再完成装载和进程名更新。
+
+**首次返回用户态。** `kernel_execve()` 让新用户映像使用当前进程内核栈顶部的 Trap 帧。`load_icode()` 把 `epc` 设为 `e_entry`、`sp` 设为 `USTACKTOP`，清除 `SPP` 和 `SIE`，设置 `SPIE` 和内核访问用户页所需的 `SUM`。`forkrets()` 先把 `sp` 指向这份帧，`__trapret` 恢复用户栈指针和返回地址，最后由 `sret` 切换到 U 态。
+
+**退出与等待。** `do_wait()` 在关中断状态下查找子进程，并在子进程仍运行时将当前进程设为 `WT_CHILD` 等待，避免在检查和睡眠之间漏掉退出通知。找到僵尸子进程后，先写回退出码，再解除哈希表及进程树登记，最后释放内核栈和 PCB。非法的写回地址被拒绝时，保留子进程供再次等待。`init_main()` 回收所有子进程后核对空闲页数与内核分配量，并继续调度。
+
+#### Spec 与提示词设计
+
+我把任务沿两条调用链来写。一条从装载 ELF 到执行 `sret`，规格中列清楚在哪一步切换页表，以及 `epc`、`sp` 和 `sstatus` 分别应该是什么。另一条从子进程退出到父进程回收，按 PID 是否匹配、子进程是否退出和退出码是否能写回组织条件。`[RELY]` 引用框架已有的线程、内存管理和汇编接口，`[GUARANTEE]` 列出本阶段要实现的六个签名。 
+
+#### 最终提示词
+
+以下是最终完整提示词。
+
+```text
+[PROMPT]
+
+在当前工作区的 code/kern/process/proc.c 中完成 Lab5 功能模块二，实现首个用户程序的装载、进入用户态和子进程回收。直接编辑两处剩余的 //lab5 function2 YOUR CODE，将标记中的 YOUR CODE 替换为 2413497，并检查改动和 proc.o 的编译结果。积极且尽可能详细的使用注释，维护代码的良好可读性。
+
+[RELY]
+
+- 已有 alloc_proc()、kernel_thread()、proc_init() 和调度代码。proc_init() 已将 init_main 设为 initproc 的入口。
+- ELF 格式以 elf.h 为准。地址空间管理复用 mm_create、setup_pgdir、mm_map、pgdir_alloc_page、exit_mmap、put_pgdir 和 mm_destroy。
+- 首次进入用户态复用 forkrets → __trapret → sret。测试选择沿用 KERNEL_EXECVE、KERNEL_EXECVE2 和 Makefile 提供的 TEST、TESTSTART、TESTSIZE。
+- 等待和回收沿用 WT_CHILD、PROC_ZOMBIE、PF_EXITING，以及现有的 do_exit、wakeup_proc、unhash_proc 和 remove_links。
+
+[GUARANTEE]
+
+按以下签名实现六个函数。
+
+static int load_icode(unsigned char *binary, size_t size);
+int do_execve(const char *name, size_t len, unsigned char *binary, size_t size);
+int do_wait(int pid, int *code_store);
+static int kernel_execve(const char *name, unsigned char *binary, size_t size);
+static int user_main(void *arg);
+static int init_main(void *arg);
+
+[SPECIFICATION]
+
+实现单元一  load_icode()
+Pre-Condition  binary 和 size 描述可读的 ELF 映像，当前进程已有可填写的 Trap 帧。
+Post-Condition  校验 ELF 头和可加载段的范围，按段的虚拟地址和权限建立映射。复制 p_filesz 字节，将剩余到 p_memsz 的部分清零。建立用户栈并启用新地址空间。Trap 帧的 epc 取 e_entry，sp 取 USTACKTOP，清除 SPP 和 SIE，设置 SPIE，保留内核访问用户页所需的 SUM。装载失败时回收已取得的资源。
+
+实现单元二  do_execve()
+Pre-Condition  当前进程可以经内核启动路径或系统调用传入程序名和 ELF 映像。
+Post-Condition  检查用户来源的参数，在解除旧映射前保存后续装载所需的数据。按引用计数释放旧地址空间，调用 load_icode()。成功后更新进程名并返回 0。若旧映像已解除而新映像装载失败，进入进程退出流程。
+
+实现单元三  kernel_execve()
+Pre-Condition  当前线程在 S 态，使用内核镜像中的用户 ELF。
+Post-Condition  为当前进程内核栈顶的 Trap 帧准备装载上下文，调用 do_execve()。成功后把该帧交给 forkrets()，通过 sret 从 ELF 入口开始执行。
+
+实现单元四  user_main()
+Pre-Condition  由 init_main 创建的过渡内核线程已开始执行。
+Post-Condition  有 TEST 配置时用 KERNEL_EXECVE2 启动指定程序，普通启动用 KERNEL_EXECVE(exit)。
+
+实现单元五  do_wait()
+Pre-Condition  pid 为 0 时等待任一子进程，pid 为正时等待指定的直属子进程。code_store 可以为 NULL。
+Post-Condition
+- 找不到匹配子进程或 pid 为负时，返回 -E_BAD_PROC。
+- 有匹配子进程但还未退出时，以 WT_CHILD 睡眠，唤醒后重新检查。检查和入睡之间要避免漏掉子进程退出。收到 PF_EXITING 时走退出流程。
+- 找到僵尸子进程时，先检查并写回退出码，再解除进程登记并释放内核栈和 PCB，返回 0。写回地址非法时返回错误，保留子进程供下次等待。
+
+实现单元六  init_main()
+Pre-Condition  initproc 由 proc_init 创建并得到调度。
+Post-Condition  记录创建用户线程前的空闲页和内核分配量，创建运行 user_main 的线程，循环等待并回收子进程。回收完成后核对资源计数，按评分脚本输出收尾信息，随后继续调度。
+```
+
+#### 实现迭代过程
+
+使用这版提示词完成实现后，验证后确认实现正确，没有出现问题。之后额外修改了一处约定：原先只预先映射4页的用户栈空间，现在改成直接映射255页，保留一页作为守卫页。
+
 ### 功能模块四：其余系统调用功能
 
 **负责人：** 2410690-王睿瑜
@@ -249,6 +346,31 @@ int do_kill(int pid);
 
 
 
+### Challenge 2：用户程序的预加载与装载（思考题）
+
+**负责人** 2413497-姚嘉乐
+
+#### 题目
+
+说明该用户程序是何时被预先加载到内存中的？与我们常用操作系统的加载有何区别，原因是什么？
+
+#### 解答
+
+**1. Lab5 的用户程序什么时候进入内存**
+
+以默认运行的 `exit` 为例，构建时 `Makefile` 先按 `tools/user.ld` 将用户程序和用户库链接成独立 ELF `obj/__user_exit.out`。链接 `bin/kernel` 时，`--format=binary` 把这份 ELF 的完整字节作为内核数据嵌入。链接器生成的 `_binary_obj___user_exit_out_start` 和 `_binary_obj___user_exit_out_size` 提供 ELF 的位置和长度。再经 `objcopy` 生成 `bin/ucore.img`。执行 `make qemu` 时，QEMU 的 loader 在开机时把内核镜像放到物理地址 `0x80200000`，所以内嵌 ELF 在进入 `kern_init()` 前就已经随镜像进入内存。
+
+进程的可执行映像在运行时建立。`user_main()` 用 `KERNEL_EXECVE(exit)` 选取内嵌 ELF，把位置和长度传给 `kernel_execve()`。`load_icode()` 按 `PT_LOAD` 建立用户页映射，复制 `p_filesz` 对应的内容，清零直到 `p_memsz`，再准备用户栈和 `e_entry`。最后通过 `sret` 进入 `_start`。因此，题目中的“预先加载”发生在 QEMU 装入内核镜像时，实际映射到用户进程则发生在 `load_icode()` 中。 
+
+**2. 与通用操作系统的区别及原因**
+
+| 对比项 | Lab5 uCore | 以 Linux 为例 |
+| --- | --- | --- |
+| 程序来源 | 固定的测试 ELF 在构建时嵌入，开机时随内核镜像进入内存。 | 执行 `execve(path, ...)` 时从文件系统取得可执行文件。 |
+| 用户页的准备时机 | `load_icode()` 在进入用户态前，为可加载段分配页面、复制内容并清零 BSS。 | 读取 ELF 头并建立文件后备映射。需要的文件页可以在访问时经缺页处理调入，也可以复用已经在页缓存中的内容。 |
+
+Lab5 的启动实验在文件系统机制完成之前运行。所以需要通过内嵌预先编好的测试程序，直接拿到 ELF 内容，集中验证页表、Trap 返回和进程生命周期。而通用操作系统通过文件系统保存与管理程序，安装或更换程序可以独立于内核构建。
+
 ## 五、测试与验证
 
 <!-- 根据该实验的具体情况，提供完整的测试运行截图，应包含：
@@ -274,6 +396,12 @@ int do_kill(int pid);
 | Trap 现场与调度上下文 | `trapframe` 保存从异常或中断返回需要的状态。进程的 `context` 保存内核线程切换所需的状态，两者分别用于 Trap 返回和调度切换。 |
 | 地址空间生命周期 | 切回启动页表后再释放用户页表，`mm` 引用计数用于确定共享地址空间的最后一个使用者。 |
 | 进程结束与回收 | `exit` 记录状态并释放地址空间引用，`wait` 负责最终回收。保留僵尸态让父进程可以在子进程结束后读取退出码。 |
+| ELF 装载与程序映像 | `load_icode()` 根据 `PT_LOAD` 确定虚拟地址、文件内容长度、内存长度和权限。`p_memsz` 超过 `p_filesz` 的部分在内存中清零，供 BSS 等区域使用。 |
+| `exec` 与进程身份 | `do_execve()` 在当前进程中替换用户地址空间、进程名和执行入口。PID 和父子关系随同原 PCB 保留。 |
+| 虚拟内存区间与守卫页 | VMA 记录合法的用户地址区间和访问权限，页表落实实际虚实映射。用户栈预留的 256 页中，底部 1 页同时留在 VMA 和页表之外，其余 255 页在装载时映射。 |
+| 双栈与首次进入用户态 | `kernel_execve()` 在内核栈顶准备 Trap 帧。`forkrets()` 交给汇编恢复用户 `sp` 和入口，`sret` 根据 `SPP` 进入 U 态。`sscratch` 保存下次从用户态陷入时要用的内核栈顶。 |
+| 等待条件与睡眠唤醒 | `do_wait()` 把查找子进程与进入 `WT_CHILD` 放在同一关中断区间。被 `do_exit()` 唤醒后重新检查条件，退出码写回成功后才摘除并释放僵尸子进程。 |
+
 #### OS 原理中重要但没有对应上的知识点
 
 本实验用 `need_resched` 和已有调度路径演示重新调度，用 `PF_EXITING` 表达退出请求。多核负载均衡、实时调度策略，以及 POSIX 信号的屏蔽、挂起与递送还需要额外机制。
