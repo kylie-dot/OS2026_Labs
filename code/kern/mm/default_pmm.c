@@ -4,6 +4,112 @@
 #include <default_pmm.h>
 
 //lab2 请补充你在lab2中的代码
+free_area_t free_area;
+#define free_list (free_area.free_list)
+#define nr_free (free_area.nr_free)
+
+static void
+default_init(void)
+{
+    list_init(&free_list);
+    nr_free = 0;
+}
+
+static void
+default_init_memmap(struct Page *base, size_t n)
+{
+    assert(n > 0);
+    for (struct Page *p = base; p < base + n; p++)
+    {
+        assert(PageReserved(p));
+        p->flags = 0;
+        p->property = 0;
+        set_page_ref(p, 0);
+        list_init(&p->page_link);
+    }
+    base->property = n;
+    SetPageProperty(base);
+    nr_free += n;
+    list_entry_t *le = &free_list;
+    while (list_next(le) != &free_list && le2page(list_next(le), page_link) < base)
+        le = list_next(le);
+    list_add_before(list_next(le), &base->page_link);
+}
+
+static struct Page *
+default_alloc_pages(size_t n)
+{
+    assert(n > 0);
+    if (n > nr_free) return NULL;
+    list_entry_t *le = list_next(&free_list);
+    while (le != &free_list)
+    {
+        struct Page *p = le2page(le, page_link);
+        if (p->property >= n)
+        {
+            unsigned int old = p->property;
+            list_entry_t *next = list_next(le);
+            list_del(le);
+            if (old > n)
+            {
+                struct Page *rest = p + n;
+                rest->property = old - n;
+                SetPageProperty(rest);
+                list_add_before(next, &rest->page_link);
+            }
+            ClearPageProperty(p);
+            nr_free -= n;
+            return p;
+        }
+        le = list_next(le);
+    }
+    return NULL;
+}
+
+static void
+default_free_pages(struct Page *base, size_t n)
+{
+    assert(n > 0);
+    for (struct Page *p = base; p < base + n; p++)
+    {
+        assert(!PageReserved(p) && !PageProperty(p));
+        p->flags = 0;
+        set_page_ref(p, 0);
+        list_init(&p->page_link);
+    }
+    base->property = n;
+    SetPageProperty(base);
+    nr_free += n;
+    list_entry_t *le = &free_list;
+    while (list_next(le) != &free_list && le2page(list_next(le), page_link) < base)
+        le = list_next(le);
+    list_add_before(list_next(le), &base->page_link);
+
+    if (le != &free_list)
+    {
+        struct Page *prev = le2page(le, page_link);
+        if (prev + prev->property == base)
+        {
+            prev->property += base->property;
+            ClearPageProperty(base);
+            list_del(&base->page_link);
+            base = prev;
+        }
+    }
+    list_entry_t *next = list_next(&base->page_link);
+    if (next != &free_list)
+    {
+        struct Page *following = le2page(next, page_link);
+        if (base + base->property == following)
+        {
+            base->property += following->property;
+            ClearPageProperty(following);
+            list_del(next);
+        }
+    }
+}
+
+static size_t default_nr_free_pages(void) { return nr_free; }
 
 static void
 basic_check(void)
@@ -124,4 +230,14 @@ default_check(void)
     assert(count == 0);
     assert(total == 0);
 }
+
+const struct pmm_manager default_pmm_manager = {
+    .name = "default_pmm_manager",
+    .init = default_init,
+    .init_memmap = default_init_memmap,
+    .alloc_pages = default_alloc_pages,
+    .free_pages = default_free_pages,
+    .nr_free_pages = default_nr_free_pages,
+    .check = default_check,
+};
 

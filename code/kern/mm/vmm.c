@@ -202,10 +202,59 @@ out:
     return ret;
 }
 
-//lab5 function3 YOUR CODE 
+//lab5 function3 2411333
+int dup_mmap(struct mm_struct *to, struct mm_struct *from)
+{
+    assert(to != NULL && from != NULL);
+    list_entry_t *list = &from->mmap_list;
+    for (list_entry_t *le = list_next(list); le != list; le = list_next(le))
+    {
+        struct vma_struct *vma = le2vma(le, list_link);
+        struct vma_struct *nvma = vma_create(vma->vm_start, vma->vm_end, vma->vm_flags);
+        if (nvma == NULL) return -E_NO_MEM;
+        insert_vma_struct(to, nvma);
+        bool share = 1;
+        int ret = copy_range(to->pgdir, from->pgdir, vma->vm_start, vma->vm_end, share);
+        if (ret != 0) return ret;
+    }
+    return 0;
+}
 
+int do_pgfault(struct mm_struct *mm, uint32_t error_code, uintptr_t addr)
+{
+    if (mm == NULL || error_code != CAUSE_STORE_PAGE_FAULT) return -E_INVAL;
+    uintptr_t la = ROUNDDOWN(addr, PGSIZE);
+    if (!USER_ACCESS(la, la + PGSIZE)) return -E_INVAL;
 
+    lock_mm(mm);
+    int ret = -E_INVAL;
+    struct vma_struct *vma = find_vma(mm, addr);
+    if (vma == NULL || vma->vm_start > addr || !(vma->vm_flags & VM_WRITE))
+        goto out;
+    pte_t *ptep = get_pte(mm->pgdir, la, 0);
+    if (ptep == NULL || !(*ptep & PTE_V) || (*ptep & PTE_W) || !(*ptep & PTE_COW))
+        goto out;
 
+    struct Page *page = pte2page(*ptep);
+    uint32_t perm = (uint32_t)((*ptep & PTE_USER) | PTE_W) & ~PTE_COW;
+    if (page_ref(page) == 1)
+    {
+        ret = page_insert(mm->pgdir, page, la, perm);
+        goto out;
+    }
+    struct Page *npage = alloc_page();
+    if (npage == NULL)
+    {
+        ret = -E_NO_MEM;
+        goto out;
+    }
+    memcpy(page2kva(npage), page2kva(page), PGSIZE);
+    ret = page_insert(mm->pgdir, npage, la, perm);
+    if (ret != 0) free_page(npage);
+out:
+    unlock_mm(mm);
+    return ret;
+}
 void exit_mmap(struct mm_struct *mm)
 {
     assert(mm != NULL && mm_count(mm) == 0);
