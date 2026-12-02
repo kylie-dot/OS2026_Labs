@@ -386,4 +386,4 @@ Post-Condition  记录创建用户线程前的空闲页和内核分配量，创�
 
 ### 三、实现迭代过程
 
-待在可运行的集成版本上执行，实测后补录断点、输出和实际排查过程。
+初始提示词以带调试符号的 QEMU 4.1.1 为目标。实际使用 WSL 安装的 QEMU 6.2.0，根据可用函数符号在 riscv_cpu_do_interrupt() 和 helper_sret() 上设断点。附加已有 QEMU 进程时遇到 ptrace 限制，改为由宿主 GDB 启动 QEMU。guest 侧通过 set remotetimeout unlimited 等待宿主放行。最终在小组构建中确认，从 0x800102 执行 SYS_putc 的 ecall 后，`sret` 返回到 0x800106，`a0` 为 0。截图与实测数据见 report.md 的双 GDB 分支任务小节。
