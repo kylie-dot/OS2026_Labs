@@ -257,7 +257,7 @@ GRADE_GDB_IN	:= .gdb.in
 GRADE_QEMU_OUT	:= .qemu.out
 HANDIN			:= proj$(PROJ)-handin.tar.gz
 
-TOUCH_FILES		:= kern/process/proc.c
+TOUCH_FILES		:= kern/process/proc.c kern/trap/trap.c
 
 MAKEOPTS		:= --quiet --no-print-directory
 

@@ -109,6 +109,10 @@ static void interrupt_handler(struct trapframe *tf)
         {
             current->need_resched = 1;
         }
+        if (ticks % TICK_NUM == 0)
+        {
+            print_ticks();
+        }
     }
 }
 

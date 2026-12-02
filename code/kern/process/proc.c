@@ -906,7 +906,8 @@ static int
 init_main(void *arg)
 {
     (void)arg;
-    size_t free_pages_before = nr_free_pages();
+    // SLOB 保留的空闲块仍可复用，和 PMM 空闲页一起统计。
+    size_t free_bytes_before = nr_free_pages() * PGSIZE + slob_free_bytes();
     size_t allocated_before = kallocated();
 
     int pid = kernel_thread(user_main, NULL, 0);
@@ -924,7 +925,7 @@ init_main(void *arg)
     assert(ret == -E_BAD_PROC);
     cprintf("all user-mode processes have quit.\n");
     assert(initproc->cptr == NULL && nr_process == 2);
-    assert(nr_free_pages() == free_pages_before);
+    assert(nr_free_pages() * PGSIZE + slob_free_bytes() == free_bytes_before);
     assert(kallocated() == allocated_before);
     cprintf("init check memory pass.\n");
 

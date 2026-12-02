@@ -561,6 +561,9 @@ Lab5 的启动实验在文件系统机制完成之前运行。所以需要通过
 
 ![forktest 复现定位到 proc.c:927 SLOB 扩容断言](./pic/lab5-c-forktest-slob-assert.jpg)
 
+最终，在模块二对该断言进行调整，并且在模块一补齐`print_ticks()` 后复跑官方评分脚本（`make grade`）截图如下：
+
+![make grade 复跑](pic/lab5-make-grade.png)
 ---
 
 ## 六、实验总结与收获
