@@ -444,6 +444,32 @@ int do_kill(int pid);
 
 **负责人：** 2410690-王睿瑜
 
+#### 调试目标与环境
+
+在小组 Lab5 提交 `a0f72fd` 上，使用 QEMU 6.2.0 跟踪一次能够正常返回的 `SYS_putc`。宿主 GDB 调试 QEMU 进程，RISC-V guest GDB 通过 `127.0.0.1:1236` 观察 uCore 的指令和寄存器。本次在宿主侧按函数设置断点并记录调用栈。
+
+#### 调试过程与结果
+
+1. **用户态发起系统调用。** 默认用户程序 `exit` 在打印消息时调用 `SYS_putc`。根据本次构建的用户 ELF 反汇编，在 `0x800102` 设置条件断点 `$a0 == 30`。命中后，当前指令为 `ecall`，`a0` 中保存系统调用号 30。
+
+   ![Guest 停在 SYS_putc 的 ecall 前](./pic/lab5-gdb-guest-ecall.png)
+
+2. **宿主处理陷入。** 在 guest GDB 单步执行 `ecall`，宿主 GDB 命中 `riscv_cpu_do_interrupt()`。宿主停住时，guest 的单步会等待。宿主继续运行后，guest 才能完成这一步。
+
+   ![宿主 GDB 命中异常处理函数](./pic/lab5-gdb-host-ecall.png)
+
+3. **内核准备返回。** `exception_handler()` 将 Trap 帧中的 `epc` 加 4，再调用 `syscall()`。处理结束后，`__trapret` 恢复寄存器并写入 `sepc`。在 `0xffffffffc0200d94` 的 `sret` 前停住时，实测 `sepc = 0x800106`、`SPP = 0`、`a0 = 0`。`SPP = 0` 表示将返回 U 态。
+
+4. **单步执行 `sret`。** 宿主 GDB 命中 `helper_sret()`，调用栈中可见 `code_gen_buffer` 和 `cpu_exec`。宿主继续运行后，guest 的 `pc` 变为 `0x800106`，与原 `ecall` 地址相差 4，`a0` 仍为 0。下一条用户指令 `sd a0,28(sp)` 将保存返回值。
+
+   ![宿主 GDB 命中 helper_sret 并记录调用栈](./pic/lab5-gdb-host-sret.png)
+
+   ![Guest 执行 sret 后回到下一条用户指令](./pic/lab5-gdb-guest-return.png)
+
+#### 调试中的问题与处理
+
+小组源码初次编译在 `kmalloc.c:92` 遇到整数地址传给指针参数的诊断。本次使用 `make V= DEFS=-Wno-error=int-conversion bin/ucore.img` 完成构建，未编辑源文件。宿主侧直接由 GDB 启动 QEMU，避开了附加已有进程时遇到的 `ptrace` 权限问题。guest GDB 设置 `set remotetimeout unlimited`。如果 guest 停在 `si` 等待，先在宿主 GDB 确认停点并恢复 QEMU，再读取 guest 结果。
+
 
 ### Challenge 1：Copy on Write（COW）机制实现、状态机设计与 Dirty COW 分析
 
