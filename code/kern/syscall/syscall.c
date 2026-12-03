@@ -67,7 +67,7 @@ static int (*syscalls[])(uint64_t arg[]) = {
 
 #define NUM_SYSCALLS        ((sizeof(syscalls)) / (sizeof(syscalls[0])))
 
-//lab5 function1 YOUR CODE
+//lab5 function1 2410690
 void syscall(void)
 {
     struct trapframe *tf = current->tf;

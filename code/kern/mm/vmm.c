@@ -36,6 +36,9 @@
 
 static void check_vmm(void);
 static void check_vma_struct(void);
+#ifdef TEST_DIRTY_COW
+static void check_dirty_cow(void);
+#endif
 
 // mm_create -  alloc a mm_struct & initialize it.
 struct mm_struct *
@@ -308,8 +311,111 @@ check_vmm(void)
     check_vma_struct();
     // check_pgfault();
 
+#ifdef TEST_DIRTY_COW
+    check_dirty_cow();
+#endif
     cprintf("check_vmm() succeeded.\n");
 }
+
+#ifdef TEST_DIRTY_COW
+static void
+check_dirty_cow(void)
+{
+    size_t nr_free_pages_store = nr_free_pages();
+    uintptr_t la = 0x1000000;
+    struct mm_struct *test_mm[2][2];
+
+    for (int group = 0; group < 2; group++)
+    {
+        for (int role = 0; role < 2; role++)
+        {
+            struct mm_struct *mm = mm_create();
+            assert(mm != NULL);
+            struct Page *root = alloc_page();
+            assert(root != NULL);
+            mm->pgdir = page2kva(root);
+            memcpy(mm->pgdir, boot_pgdir_va, PGSIZE);
+            test_mm[group][role] = mm;
+        }
+        struct mm_struct *parent_mm = test_mm[group][0];
+        struct mm_struct *child_mm = test_mm[group][1];
+        assert(mm_map(parent_mm, la, PGSIZE, VM_READ | VM_WRITE, NULL) == 0);
+        struct Page *parent_page = pgdir_alloc_page(parent_mm->pgdir, la,
+                                                   PTE_U | PTE_R | PTE_W);
+        assert(parent_page != NULL);
+        memcpy(page2kva(parent_page), "ORIGINAL_SECRET", sizeof("ORIGINAL_SECRET"));
+        assert(dup_mmap(child_mm, parent_mm) == 0);
+
+        pte_t *parent_ptep = get_pte(parent_mm->pgdir, la, 0);
+        pte_t *child_ptep = get_pte(child_mm->pgdir, la, 0);
+        assert(parent_ptep != NULL && child_ptep != NULL);
+        assert((*parent_ptep & PTE_COW) && !(*parent_ptep & PTE_W));
+        assert((*child_ptep & PTE_COW) && !(*child_ptep & PTE_W));
+        struct Page *child_page = get_page(child_mm->pgdir, la, NULL);
+        assert(child_page != NULL);
+        assert(page2pa(parent_page) == page2pa(child_page));
+        assert(page_ref(parent_page) == 2);
+
+        const char *tag = group == 0 ? "[Dirty COW Demo]" : "[Dirty COW Fix ]";
+        cprintf("%s before: va=%p parent_pa=%p ref=%d content=\"%s\" "
+                "child_pa=%p ref=%d content=\"%s\"\n",
+                tag, (void *)la, (void *)page2pa(parent_page), page_ref(parent_page),
+                (char *)page2kva(parent_page), (void *)page2pa(child_page),
+                page_ref(child_page), (char *)page2kva(child_page));
+
+        assert(user_mem_check(child_mm, la, 16, 1));
+        if (group == 0)
+        {
+            // Bypass the read-only COW PTE through the kernel direct mapping.
+            child_page = get_page(child_mm->pgdir, la, NULL);
+            assert(child_page != NULL);
+            memcpy(page2kva(child_page), "DIRTY_COW_HACKED", sizeof("DIRTY_COW_HACKED"));
+            parent_page = get_page(parent_mm->pgdir, la, NULL);
+            assert(parent_page != NULL);
+            assert(strcmp(page2kva(parent_page), "DIRTY_COW_HACKED") == 0);
+            assert(page2pa(parent_page) == page2pa(child_page));
+            assert(page_ref(parent_page) == 2 && page_ref(child_page) == 2);
+            cprintf("%s bypass write polluted the parent page\n", tag);
+        }
+        else
+        {
+            // Resolve COW before writing through the kernel direct mapping.
+            if (!(*child_ptep & PTE_W))
+            {
+                assert(do_pgfault(child_mm, CAUSE_STORE_PAGE_FAULT, la) == 0);
+            }
+            child_page = get_page(child_mm->pgdir, la, NULL);
+            assert(child_page != NULL);
+            memcpy(page2kva(child_page), "SAFE_CHILD_WRITE", sizeof("SAFE_CHILD_WRITE"));
+            parent_page = get_page(parent_mm->pgdir, la, NULL);
+            assert(parent_page != NULL);
+            assert(strcmp(page2kva(parent_page), "ORIGINAL_SECRET") == 0);
+            assert(strcmp(page2kva(child_page), "SAFE_CHILD_WRITE") == 0);
+            assert(page2pa(parent_page) != page2pa(child_page));
+            assert(page_ref(parent_page) == 1 && page_ref(child_page) == 1);
+            cprintf("%s forced COW kept parent and child isolated\n", tag);
+        }
+        cprintf("%s after: va=%p parent_pa=%p ref=%d content=\"%s\" "
+                "child_pa=%p ref=%d content=\"%s\"\n",
+                tag, (void *)la, (void *)page2pa(parent_page), page_ref(parent_page),
+                (char *)page2kva(parent_page), (void *)page2pa(child_page),
+                page_ref(child_page), (char *)page2kva(child_page));
+    }
+
+    for (int group = 0; group < 2; group++)
+    {
+        for (int role = 0; role < 2; role++)
+        {
+            struct mm_struct *mm = test_mm[group][role];
+            exit_mmap(mm);
+            free_page(kva2page(mm->pgdir));
+            mm_destroy(mm);
+        }
+    }
+    assert(nr_free_pages() == nr_free_pages_store);
+    cprintf("check_dirty_cow() succeeded!\n");
+}
+#endif
 
 static void
 check_vma_struct(void)

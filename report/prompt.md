@@ -49,7 +49,7 @@ REGBYTES 与 SSTATUS_SPP。检查 forkrets 和 __trapret 的衔接。
 | 阶段 | 实际现象 | 处理与结果 |
 | --- | --- | --- |
 | 首次编译检查 | `trapentry.o` 和 `trap.o` 显示 `is up to date`。 | AI 帮助判读日志，确认本次复用了已有文件。 |
-| 强制复编译 | 使用 `make -C code -B V= ...`，日志显示实际调用 RISC-V GCC。 | 两个目标均重新编译通过。特权级转换的运行证据待双 GDB 补录。 |
+| 强制复编译 | 使用 `make -C code -B V= ...`，日志显示实际调用 RISC-V GCC。 | 两个目标均重新编译通过，特权级转换运行证据已于双 GDB 分支任务中补录。 |
 
 
 ## 功能模块一：系统调用入口与分发
@@ -282,7 +282,10 @@ Post-Condition  记录创建用户线程前的空闲页和内核分配量，创�
 | --- | --- | --- |
 | 第一轮：源码预审 | 无上下文 AI 修改前主动审阅框架，发现两处冲突：① `default_pmm.h:7` 已有 `extern free_area_t free_area;` 与初版 Spec 的 `static` 冲突；② 官方框架 `pmm.c:259` 的 `exit_range()` 只按局部 VMA 片段判断 `free_pd0`，会提前释放或泄漏 Sv39 中间级页目录。 | 确认最小调整：保持 `default_pmm.h` 不变，在 `default_pmm.c` 定义非静态 `free_area`；允许修复 `pmm.c` 中的 `exit_range()` 扫描全部 512 项后再释放。 |
 | 第二轮：生成与静态审查 | AI 一次性修改全部 7 个指定文件，未越界改动其他模块，学号标记全部替换为 `2411333`。 | 逐行对照 Spec 核查 First-Fit 合并、`page_remove_pte` 复用、`copy_range` 双分支、`do_pgfault` 锁与错误路径及 `set_links` 计数，全部符合预期。 |
-| 第三轮：WSL 实测与联调定位 | `make clean && make qemu`（`exit`）与 `make build-cowtest && make qemu` 均一次通过并输出 `init check memory pass.`；`make grade` 12/13 通过（123/130），仅 `forktest` 缺少 `init check memory pass.`。单独运行 `make build-forktest && make qemu` 复现，停在 `proc.c:927` 断言 `nr_free_pages() == free_pages_before`。 | 排查确认并非本模块页泄漏：`forktest` 并发 32 个子进程触发内核 SLOB（`kmalloc.c`）扩容申请物理页，而框架 SLOB 的 `slob_free()` 只缓存复用不归还物理页给 `pmm`，导致与模块二 `init_main` 中的 `nr_free_pages() == free_pages_before` 强断言冲突。已同步给模块二负责人调整断言。 |
+| 第三轮：WSL 实测与联调定位 | `make clean && make qemu`（`exit`）与 `make build-cowtest && make qemu` 均一次通过并输出 `init check memory pass.`；`make grade` 12/13 通过（123/130），仅 `forktest` 缺少 `init check memory pass.`。单独运行 `make build-forktest && make qemu` 复现，停在 `proc.c:927` 断言 `nr_free_pages() == free_pages_before`。 | 排查确认并非本模块页泄漏：`forktest` 并发 32 个子进程触发内核 SLOB（`kmalloc.c`）扩容申请物理页，而框架 SLOB 的 `slob_free()` 只缓存复用不归还物理页给 `pmm`，导致与模块二 `init_main` 中的 `nr_free_pages() == free_pages_before` 强断言冲突。后续提交 `9790138` 将检查口径改为 PMM 与 SLOB 可用字节合计，并补齐 `print_ticks()`；最终官方评分 130/130，见 report.md 第五节。 |
+
+
+| 第四轮：Dirty COW 对照实测 | 补充 Challenge 1 漏洞模拟与修复对照实测需求。 | 在 `vmm.c` 中通过 `#ifdef TEST_DIRTY_COW` 开关新增 `check_dirty_cow()`，实测 `make "DEFS+=-DTEST_DIRTY_COW" qemu` 验证旁路写污染（`0x804bc000` 同页被改为 `"DIRTY_COW_HACKED"`）与强制 COW 分裂隔离（父 `0x804c3000` 保持原值、子分裂至 `0x804c8000`），输出 `check_dirty_cow() succeeded!` 且零泄漏，不影响默认 `make grade` 130/130。 |
 
 
 ## 功能模块四：其余系统调用功能
@@ -339,7 +342,7 @@ Post-Condition  记录创建用户线程前的空闲页和内核分配量，创�
 | 阶段 | 实际现象 | 处理与结果 |
 | --- | --- | --- |
 | 确定实现位置 | WSL 未安装 `rg`，改用 `grep` 查询，确认 `function4` 标记与后续宏之间为空。 | 用四段式提示词限定 AI 只补模块四。 |
-| 审查和复编译 | 新代码包含 `do_exit()`、`do_yield()`、`do_kill()`，并标记学号 2410690。 | 执行 `git diff --check` 并强制编译 `proc.o`，两项通过。进程回收与终止后的等待仍待整机验证。 |
+| 审查和复编译 | 新代码包含 `do_exit()`、`do_yield()`、`do_kill()`，并标记学号 2410690。 | 执行 `git diff --check` 并强制编译 `proc.o`，两项通过。后续集成评分中的 `exit`、`spin`、`forktest` 均通过，见 report.md 第五节。 |
 
 
 ## 分支任务：双 GDB 跟踪系统调用
@@ -387,3 +390,8 @@ Post-Condition  记录创建用户线程前的空闲页和内核分配量，创�
 ### 三、实现迭代过程
 
 初始提示词以带调试符号的 QEMU 4.1.1 为目标。实际使用 WSL 安装的 QEMU 6.2.0，根据可用函数符号在 riscv_cpu_do_interrupt() 和 helper_sret() 上设断点。附加已有 QEMU 进程时遇到 ptrace 限制，改为由宿主 GDB 启动 QEMU。guest 侧通过 set remotetimeout unlimited 等待宿主放行。最终在小组构建中确认，从 0x800102 执行 SYS_putc 的 ecall 后，`sret` 返回到 0x800106，`a0` 为 0。截图与实测数据见 report.md 的双 GDB 分支任务小节。
+
+
+### 统稿核对说明（2026-12-03）
+
+双 GDB 实测环境以 QEMU 6.2.0 为准；原提示词中 4.1.1 是初始目标，不代表实际运行版本。TCG 与 QEMU 函数路径的源码阅读、现有截图能支持的字段及证据边界，统一见 `report.md` 分支任务章节。Dirty COW 的类比设计尚未有漏洞/修复对照运行材料，不能用正常 `cowtest` 替代这一证据。

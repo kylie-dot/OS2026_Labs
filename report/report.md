@@ -4,49 +4,40 @@
 
 | 项目 | 内容 |
 |------|------|
-| **实验名称** | Lab X: [实验名称] |
-| **小组成员** | 学号1-姓名1、学号2-姓名2、学号3-姓名3 |
-| **完成日期** | YYYY-MM-DD |
+| **实验名称** | Lab 5：用户程序 |
+| **小组成员** | 2411333-吴卓彦、2410690-王睿瑜、2413497-姚嘉乐|
+| **完成日期** | 2026-12-02 |
 
 ### 小组分工
 
-练习如何分工？
-
-| 成员 | 负责的练习/模块 |
-|------|----------------|
-| 学号1-姓名1 | [练习或模块名称] |
-| 学号2-姓名2 | [练习或模块名称] |
-| 学号3-姓名3 | [练习或模块名称] |
-
-实验报告如何分工？
+| 成员 | 代码与实验任务 | 报告任务 |
+|------|----------------|----------|
+| 2410690-王睿瑜（A） | 功能模块一：系统调用入口、分发与包装函数；功能模块四：退出、让出 CPU、终止请求；Lab3 Trap 汇编与时钟中断迁移；双 GDB 跟踪 `ecall` / `sret`。 | 前置 Trap 迁移、模块一、模块四和双 GDB 调试章节；特权级切换、系统调用与进程退出原理。 |
+| 2413497-姚嘉乐（B） | 功能模块二：用户进程创建、ELF 装载、首次进入用户态与等待回收；Lab4 线程、调度与上下文切换迁移；Challenge 2 预加载分析；代码合并和整机联调。 | 整体逻辑主线、模块二、Challenge 2、最终评分与联调记录；进程加载和等待原理。 |
+| 2411333-吴卓彦（C） | 功能模块三：地址空间与进程复制；Lab2/Lab4 物理内存和页表迁移；Challenge 1 COW 实现、`cowtest`、状态机及 Dirty COW 分析。 | 模块三、Challenge 1、虚拟内存与 COW 原理、未覆盖知识点；报告统稿与提交前核对。 |
 
 ---
 
 ## 一、实验目的
 
-<!-- 说明本次实验的主要目标和预期成果 -->
-
 本实验的主要目的是：
 
-1. [目的1：例如，理解用户态进程如何通过系统调用进入内核]
-2. [目的2：例如，掌握进程创建、执行、退出的完整生命周期]
-3. [目的3：例如，学习使用 AI 辅助开发操作系统核心功能]
+1. 理解用户态通过 `ecall` 陷入内核、系统调用分发与 `sret` 返回的完整过程，并用双 GDB 观察模拟器中的实现。
+2. 实现用户 ELF 装载和首次进入用户态，贯通 `fork`、`exec`、`wait`、`exit`、`yield` 与 `kill` 的进程生命周期。
+3. 实现基于页表写保护与缺页异常的 COW，验证父子进程写入隔离，分析状态转换、引用计数和 Dirty COW 类风险。
+4. 通过 Spec、独立提示词、源码审查和实验者实测，核对 AI 生成代码与预期行为。
 
 ---
 
 ## 二、实验环境
 
-你们使用的 AI 工具
+各成员实际使用的 AI 工具如下；工具与模型名称保留本人提供的信息。
 
 | 成员 | AI 编程工具 | 底层模型 | 备注 |
 |------|------------|---------|------|
-| 学号1-姓名1 | [例如：Cline（VS Code插件） / Claude Code（终端 Agent） / DeepSeek Harness等] | [例如：Claude Sonnet 4.5 / GPT-5.5 / DeepSeek-V4-Flash等] | [可选：特殊配置等] |
-| 学号2-姓名2 | | | |
-| 学号3-姓名3 | | | |
-
-**说明：**
-- **AI 编程工具**：指具体使用的终端工具、编辑器插件、桌面应用或浏览器界面
-- **底层模型**：指该工具使用的大语言模型及版本
+| 2411333-吴卓彦 |  Claude Code（终端 Agent）| GPT-6.1Sol | 无 |
+| 2413497-姚嘉乐 | vscode | codex sol6.2 | 无 |
+| 2410690-王睿瑜 | vscode | codex sol6.2 | 无 |
 
 ---
 
@@ -138,7 +129,7 @@ void exception_handler(struct trapframe *tf);
 void syscall(void);
 ```
 
-本模块同时补充九个静态包装函数，分别对应 `exit`、`fork`、`wait`、`exec`、`yield`、`kill`、`getpid`、`putc` 和 `pgdir`。
+本模块同时补充九个静态包装函数，分别对应 `exit`、`fork`、`wait`、`exec`、`yield`、`kill`、`getpid`、`putc` 和 `pgdir`。其中 `sys_pgdir()` 按小组约定仅返回 0，未实际打印页表；官方 `pgdir` 用例通过不等于验证了页表遍历输出。
 
 | 位置 | 实现与理解 |
 | --- | --- |
@@ -220,7 +211,7 @@ user_main → kernel_execve → do_execve → load_icode
 
 **首次返回用户态。** `kernel_execve()` 让新用户映像使用当前进程内核栈顶部的 Trap 帧。`load_icode()` 把 `epc` 设为 `e_entry`、`sp` 设为 `USTACKTOP`，清除 `SPP` 和 `SIE`，设置 `SPIE` 和内核访问用户页所需的 `SUM`。`forkrets()` 先把 `sp` 指向这份帧，`__trapret` 恢复用户栈指针和返回地址，最后由 `sret` 切换到 U 态。
 
-**退出与等待。** `do_wait()` 在关中断状态下查找子进程，并在子进程仍运行时将当前进程设为 `WT_CHILD` 等待，避免在检查和睡眠之间漏掉退出通知。找到僵尸子进程后，先写回退出码，再解除哈希表及进程树登记，最后释放内核栈和 PCB。非法的写回地址被拒绝时，保留子进程供再次等待。`init_main()` 回收所有子进程后核对空闲页数与内核分配量，并继续调度。
+**退出与等待。** `do_wait()` 在关中断状态下查找子进程，并在子进程仍运行时将当前进程设为 `WT_CHILD` 等待，避免在检查和睡眠之间漏掉退出通知。找到僵尸子进程后，先写回退出码，再解除哈希表及进程树登记，最后释放内核栈和 PCB。非法的写回地址被拒绝时，保留子进程供再次等待。`init_main()` 回收所有子进程后核对 PMM 空闲字节与 SLOB 可复用字节的总量，并继续调度。框架的 `kallocated()` 恒返回 0，保留该断言只能做接口兼容检查，不能独立证明无内存泄漏。
 
 #### Spec 与提示词设计
 
@@ -285,7 +276,9 @@ Post-Condition  记录创建用户线程前的空闲页和内核分配量，创�
 
 #### 实现迭代过程
 
-使用这版提示词完成实现后，验证后确认实现正确，没有出现问题。之后额外修改了一处约定：原先只预先映射4页的用户栈空间，现在改成直接映射255页，保留一页作为守卫页。
+初次实现后，对用户栈映射约定作了调整：从只预先映射 4 页改为映射 255 页，保留栈底 1 页作为守卫页。
+
+集成测试还发现了 SLOB 缓存扩容与收尾断言之间的冲突：早期 `forktest` 输出功能通过标记后，仍在 `nr_free_pages() == free_pages_before` 处失败。提交 `9790138` 新增 `slob_free_bytes()`，将前后资源检查改为 `nr_free_pages() * PGSIZE + slob_free_bytes()` 相等，既允许空闲空间留在 SLOB 缓存中，也继续检查可用内存总量是否恢复；同一提交补回时钟中断的 `print_ticks()`。之后官方评分截图显示 130/130。因而本模块最终通过验证，但不能把整个实现过程概括为“没有出现问题”。
 
 ### 功能模块三：复制用户进程功能（含 Lab2/Lab4 内存底座迁移）
 
@@ -369,7 +362,7 @@ int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf);       
 
 #### 实现迭代过程
 
-本模块（含 Challenge 1 COW）共经历 2 轮迭代：
+本模块（含 Challenge 1 COW）先经历两轮实现与审查，随后参与整机联调：
 
 ##### 第一次迭代（源码预审与边界修正）
 
@@ -385,7 +378,7 @@ int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf);       
 
 - AI 按修正后的边界一次性完成全部 7 个文件修改，静态核对所有 `//lab5 function3 2411333` 标记、锁平衡与错误回滚均符合 Spec。
 - 在 WSL 环境中实测：`make clean && make qemu`（默认 `exit`）与 `make build-cowtest && make qemu` 均一次通过且输出 `init check memory pass.`；`make grade` 通过 12/13 项（123/130），其中 `forktest` 虽已输出全部 32 个子进程日志、`forktest pass.` 及 `all user-mode processes have quit.`，但在 `proc.c:927` 触发了 `assertion failed: nr_free_pages() == free_pages_before`。
-- **根因定位**：核对框架 `code/kern/mm/kmalloc.c:147-194` 确认，`forktest` 并发创建 32 个子进程使内核 SLOB 分配器向 `pmm` 额外调用 `alloc_page()` 扩容，而框架的 `slob_free()` 只把释放块挂回内部 `slobfree` 链表复用、永不归还物理页给 `free_page()`，因此该现象并非本模块页泄漏，而是 SLOB 缓存特性与 `init_main` 第 927 行强断言冲突。已同步给功能模块二负责人调整该断言。
+- **根因定位**：核对框架 `code/kern/mm/kmalloc.c:147-194` 确认，`forktest` 并发创建 32 个子进程使内核 SLOB 分配器向 `pmm` 额外调用 `alloc_page()` 扩容，而框架的 `slob_free()` 只把释放块挂回内部 `slobfree` 链表复用、永不归还物理页给 `free_page()`，因此该现象并非本模块页泄漏，而是 SLOB 缓存特性与 `init_main` 第 927 行强断言冲突。随后由功能模块二负责人在提交 `9790138` 中调整为 PMM 与 SLOB 可用空间合计检查，最终评分见第五节。
 
 ### 功能模块四：其余系统调用功能
 
@@ -437,7 +430,7 @@ int do_kill(int pid);
 | 阶段 | 实际现象 | 处理与结果 |
 | --- | --- | --- |
 | 确定实现位置 | WSL 未安装 `rg`，改用 `grep` 查询，确认 `function4` 标记与后续宏之间为空。 | 用四段式提示词限定 AI 只补模块四。 |
-| 审查和复编译 | 新代码包含 `do_exit()`、`do_yield()`、`do_kill()`，并标记学号 2410690。 | 执行 `git diff --check` 并强制编译 `proc.o`，两项通过。进程回收与终止后的等待仍待整机验证。 |
+| 审查和复编译 | 新代码包含 `do_exit()`、`do_yield()`、`do_kill()`，并标记学号 2410690。 | 执行 `git diff --check` 并强制编译 `proc.o`，两项通过。后续集成评分中 `exit`、`spin`、`forktest` 均通过，见第五节。 |
 
 
 ### 分支任务：双 GDB 跟踪系统调用
@@ -471,6 +464,23 @@ int do_kill(int pid);
 小组源码初次编译在 `kmalloc.c:92` 遇到整数地址传给指针参数的诊断。本次使用 `make V= DEFS=-Wno-error=int-conversion bin/ucore.img` 完成构建，未编辑源文件。宿主侧直接由 GDB 启动 QEMU，避开了附加已有进程时遇到的 `ptrace` 权限问题。guest GDB 设置 `set remotetimeout unlimited`。如果 guest 停在 `si` 等待，先在宿主 GDB 确认停点并恢复 QEMU，再读取 guest 结果。
 
 
+#### QEMU 源码与 TCG 翻译流程
+
+以下是对 QEMU `v6.2.0` 源码的阅读分析，与前面的实测截图分开说明。截图命中的是运行期函数，不能据此声称已经在翻译函数中单步停住。
+
+`ecall` 的翻译入口是 `trans_ecall()`，它通过 `generate_exception()` 生成设置 guest PC、调用异常 helper 的 TCG 操作。[特权指令翻译源码](https://github.com/qemu/qemu/blob/v6.2.0/target/riscv/insn_trans/trans_privileged.c.inc#L19)、[异常生成源码](https://github.com/qemu/qemu/blob/v6.2.0/target/riscv/translate.c#L143)。
+
+生成的代码执行时，`helper_raise_exception()` 记录异常并退出当前执行路径；随后 `riscv_cpu_do_interrupt()` 按异常原因与委托配置处理陷入，保存 `sepc`、`scause`，更新状态与特权级，并转到异常入口。返回地址加 4 是 uCore 的 `exception_handler()` 完成的，不是硬件在陷入时自动加 4。[异常 helper](https://github.com/qemu/qemu/blob/v6.2.0/target/riscv/op_helper.c#L25)、[陷入处理](https://github.com/qemu/qemu/blob/v6.2.0/target/riscv/cpu_helper.c#L899)。
+
+`sret` 的翻译入口 `trans_sret()` 生成调用 `helper_sret()` 的操作并结束当前翻译块。运行期 helper 校验权限，读取 `sepc`，按 `SPP` 恢复特权级、按 `SPIE` 恢复中断使能，再返回目标 PC。本次调用栈中的 `code_gen_buffer → helper_sret` 支持“已生成的宿主代码调用运行期 helper”这一解释。[返回指令翻译](https://github.com/qemu/qemu/blob/v6.2.0/target/riscv/insn_trans/trans_privileged.c.inc#L69)、[返回 helper](https://github.com/qemu/qemu/blob/v6.2.0/target/riscv/op_helper.c#L69)。
+
+TCG 将 guest 指令转换为中间操作，再生成宿主代码并缓存为翻译块（TB）。重复执行可复用 TB，所以在 guest 指令处停住以后才设置 `trans_ecall()` 断点，未必会再次命中翻译阶段。需要观察翻译时应在新一轮运行中提前设置断点；运行期的异常与返回函数则对应实际执行。
+
+这与此前双 GDB 地址翻译实验处在同一执行框架：guest 的访存指令也经过 TCG，运行时访问软件 TLB，未命中时进入 MMU 页表翻译；区别在于前次关注地址和权限，本次关注异常、CSR 与特权级。
+
+**证据边界：**现有截图记录了 `ecall` 的 PC 和调用号、宿主陷入函数、`sret` 前 `sepc/SPP/a0` 以及返回后的 PC 和返回值；未展示陷入入口的 `scause`、`sepc`、完整 `sstatus`，也未展示翻译函数断点。对这些字段和翻译过程的解释来自代码阅读，不作为已截图的实测值。
+
+
 ### Challenge 1：Copy on Write（COW）机制实现、状态机设计与 Dirty COW 分析
 
 **负责人：** 2411333-吴卓彦
@@ -492,41 +502,33 @@ int do_kill(int pid);
 
 #### 2. COW 页面有限状态自动机（FSM）
 
-以单个物理页框 `Page` 及其在进程页表中的对应项 `PTE` 为对象，COW 生命周期包含以下状态及转换：
+以单个进程的 PTE 及其指向物理页的引用计数为对象。一个进程解除映射后，它的 PTE 已无效；只有所有引用都撤销、物理页引用计数归零时，该页才回到分配器。
 
 ```text
-                         load_icode / alloc
-  [UNMAPPED] ──────────────────────────────────────────► [PRIVATE_RW]
-   (PTE_V=0)                                        (PTE_V=1,W=1,COW=0,ref=1)
-       ▲                                                    │           ▲
-       │ exit / unmap                                 fork()│           │ Store Fault
-       │ (ref==0 → free_page)                        (share)│           │ (ref==1, 原地恢复W)
-       │                                                    ▼           │
-       └─────────────── [SHARED_COW_RO] ◄───────────────────┘───────────┘
-                     (PTE_V=1,W=0,COW=1,ref>=2)
-                          │          ▲
-       Store Fault(ref>1) │          │ 再次 fork()
-       分配新页 memcpy    │          │ (ref++)
-       旧页 ref--, 刷TLB  ▼          │
-                      [SPLIT_PRIVATE_RW] ──►（子/父各自拥有独立 PRIVATE_RW 页）
-
-  另：原本只读段（.text/.rodata）：
-  [UNMAPPED] ─► [SHARED_RO (PTE_V=1,W=0,COW=0,ref>=1)] ─(写操作)─► do_pgfault 返回 -E_INVAL ─► 进程被终止
+UNMAPPED --装载可写页--> PRIVATE_RW (W=1,COW=0,ref=1)
+PRIVATE_RW --fork、父子撤销W--> SHARED_COW_RO (W=0,COW=1,ref>=2)
+SHARED_COW_RO --再次fork--> SHARED_COW_RO (ref++)
+SHARED_COW_RO --其他映射释放或分裂，旧页ref降至1--> EXCLUSIVE_COW_RO (W=0,COW=1,ref=1)
+SHARED_COW_RO --当前进程写缺页、复制新页--> PRIVATE_RW (新页ref=1)
+EXCLUSIVE_COW_RO --当前进程写缺页、原地恢复W--> PRIVATE_RW
+任一映射 --exit/exec/unmap--> UNMAPPED (旧物理页ref--，ref=0才释放)
+真正只读页 SHARED_RO (W=0,COW=0) --用户写入--> 拒绝并终止进程
 ```
 
-| 当前状态 | 触发事件 | 守卫条件 | 动作与输出 | 目标状态 |
-| :--- | :--- | :--- | :--- | :--- |
-| `UNMAPPED` | `load_icode` 建立可写段/栈 | 内存充足 | 分配物理页，`page_insert(W=1, COW=0)`，`ref=1` | `PRIVATE_RW` |
-| `PRIVATE_RW` | `fork()` (`copy_range`, `share=1`) | `*ptep & PTE_W` | 父表改 `W=0, COW=1` 并刷 TLB；子表映射同页 `ref++` | `SHARED_COW_RO` |
-| `SHARED_COW_RO` | 再次 `fork()` | `*ptep & PTE_COW` | 保持 `W=0, COW=1`，映射新子进程，`ref++` | `SHARED_COW_RO` |
-| `SHARED_COW_RO` | 写入触发 `CAUSE_STORE_PAGE_FAULT` | `VM_WRITE && PTE_COW && ref > 1` | `alloc_page` + `memcpy` + `page_insert(W=1, COW=0)`；旧页 `ref--`，刷 TLB | 当前进程入 `PRIVATE_RW`，其余共享者保持 `SHARED_COW_RO`（若旧页 `ref` 降至 1 则待其写入时走零拷贝恢复） |
-| `SHARED_COW_RO` | 写入触发 `CAUSE_STORE_PAGE_FAULT` | `VM_WRITE && PTE_COW && ref == 1` | 原地 `page_insert(W=1, COW=0)` 刷 TLB（零拷贝） | `PRIVATE_RW` |
-| `SHARED_RO` | 写入触发 `CAUSE_STORE_PAGE_FAULT` | 无 `VM_WRITE` 或无 `PTE_COW` | `do_pgfault` 返回 `-E_INVAL`，`trap.c` 终止用户进程 | 进程退出（页面不被篡改） |
-| 任意已映射状态 | `do_exit` / `do_execve` 解除映射 | `unmap_range` / `page_remove_pte` | 清零 PTE、刷 TLB、`ref--`；若 `ref == 0` 则 `free_page` | `UNMAPPED`（或共享者继续持有） |
+| 当前状态 | 触发事件与条件 | 动作 | 目标状态 |
+| :--- | :--- | :--- | :--- |
+| `UNMAPPED` | 装载可写段/栈 | 分配物理页，建立可写映射 | `PRIVATE_RW` |
+| `PRIVATE_RW` | `fork()`，原页含 `PTE_W` | 父子撤销 W、设置 COW，共享物理页，增加引用并刷新父表 TLB | `SHARED_COW_RO` |
+| `SHARED_COW_RO` | 再次 `fork()` | 新增一个共享映射，`ref++` | `SHARED_COW_RO` |
+| `SHARED_COW_RO` | 其他共享者解除映射或先分裂，旧页 `ref` 降至 1 | 保持当前 PTE 的只读 COW 标记 | `EXCLUSIVE_COW_RO` |
+| `SHARED_COW_RO` | 合法 COW 写缺页，`ref > 1` | 分配并复制新页，替换当前映射，旧页 `ref--` | 当前映射为 `PRIVATE_RW`；旧页仍由其余映射持有 |
+| `EXCLUSIVE_COW_RO` | 合法 COW 写缺页，`ref == 1` | 原地恢复 W、清除 COW、刷新 TLB | `PRIVATE_RW` |
+| `SHARED_RO` | 用户试图写真正只读页 | 拒绝缺页请求，终止非法访问进程 | 进入退出回收 |
+| 任意已映射状态 | `exit` / `exec` / `unmap` | 撤销该 PTE，物理页 `ref--`，仅 `ref==0` 时释放 | 当前映射为 `UNMAPPED` |
 
 #### 3. COW 专项测试（`code/user/cowtest.c`）
 
-新增用户态测试程序 `code/user/cowtest.c`，使用 4 页对齐（16 KiB）的 `volatile` 全局数组验证：
+新增用户态测试程序 `code/user/cowtest.c`，使用按页对齐、大小为 4 页（16 KiB）的 `volatile` 全局数组验证：
 1. 父进程写入种子 13 后 `fork()`，子进程先校验全部 4 页读出与父进程一致，再仅修改前 3 页（保留第 4 页未写）并退出；父进程 `waitpid` 后校验 4 页仍全为种子 13，验证写入隔离；
 2. 子进程退出回收后，父进程重写全部 4 页（其中第 4 页此前未分裂，此时 `ref == 1`），覆盖单引用原地恢复可写路径；
 3. 父 → 子 → 孙三级嵌套 `fork`，三方各自写入数组不同位置并 `yield()` 交替调度，校验三方数据互不污染，最终输出 `cowtest pass.` 且 `init_main` 输出 `init check memory pass.`。
@@ -536,14 +538,23 @@ int do_kill(int pid);
 #### 4. Dirty COW（CVE-2016-5195）漏洞原理与 uCore 模拟分析
 
 - **Linux Dirty COW 本质**：Dirty COW 是内核内存子系统中的典型 **TOCTOU（检查时与使用时）竞态漏洞**。在 Linux 中，线程 A 通过 `/proc/self/mem` 等路径向只读文件映射写入时，`get_user_pages()` 携带 `FOLL_FORCE | FOLL_WRITE` 触发一次 COW 分裂得到私有可写页，随后重试获取该页；在两次查表之间的无锁窗口内，线程 B 反复执行 `madvise(MADV_DONTNEED)` 丢弃刚刚分裂出的私有页，而内核重试时清除了 `FOLL_WRITE` 标志，导致第二次查表直接取得了底层只读页缓存（Page Cache）的 `struct Page *` 并经内核映射写入，最终篡改了只读文件。
-- **在 uCore 中的等价模拟与触发条件**：
-  虽然 Lab5 尚未引入文件系统页缓存与 `madvise`，但 Dirty COW 的两类核心缺陷在 uCore 的 COW 架构下均有精确对应的模拟场景：
-  1. **内核旁路写（对应丢失 `FOLL_WRITE` 校验）**：若内核向用户地址写数据时（如构造一个存在缺陷的内核写路径），仅通过 `user_mem_check()` 校验了 VMA 的 `VM_WRITE`，随后用 `get_page(mm->pgdir, addr, NULL)` 取得 `struct Page *` 并直接经内核恒等映射 `page2kva(page)` 执行 `memcpy`，由于内核直接映射区具有 `PTE_W = 1`，该写入会完全绕过用户页表项 `PTE_W = 0` 的硬件写保护，不触发 `do_pgfault` 而直接污染父子共享的只读物理页（与 Dirty COW 绕过只读保护改写底层共享页本质一致）。
-  2. **共享 `mm` 并发缺页竞态（对应无锁 TOCTOU 窗口）**：若两个共享同一 `mm_struct`（通过 `CLONE_VM` 创建）的线程同时操作同一 COW 页面，在 `do_pgfault()` 读出 `page_ref(page)` 与完成 `page_insert()` 之间如果不持有 `lock_mm(mm)`，一旦发生时钟中断切换并由另一线程解除映射或修改页表，恢复后继续写回就会造成引用计数错乱或覆盖错误物理页。
+- **在 uCore 中的类比模拟设计与触发条件**：
+  虽然 Lab5 尚未引入文件系统页缓存与 `madvise`，可在 uCore 中构造保护绕过及检查后状态变化的类比场景。它们不是 Linux 原漏洞的完整复现：
+  1. **内核旁路写（对应丢失 `FOLL_WRITE` 校验）**：若内核向用户地址写数据时（如构造一个存在缺陷的内核写路径），仅通过 `user_mem_check()` 校验了 VMA 的 `VM_WRITE`，随后用 `get_page(mm->pgdir, addr, NULL)` 取得 `struct Page *` 并直接经内核直接映射 `page2kva(page)` 执行 `memcpy`，由于内核直接映射区具有 `PTE_W = 1`，该写入会完全绕过用户页表项 `PTE_W = 0` 的硬件写保护，不触发 `do_pgfault` 而直接污染父子共享的只读物理页（与 Dirty COW 绕过只读保护改写底层共享页本质一致）。
+  2. **共享 `mm` 并发缺页竞态（对应无锁 TOCTOU 窗口）**：若两个共享同一 `mm_struct`（通过 `CLONE_VM` 创建）的线程同时操作同一 COW 页面，在 `do_pgfault()` 读出 `page_ref(page)` 与完成 `page_insert()` 之间如果不持有 `lock_mm(mm)`，如果在此窗口显式让出 CPU，或扩展到可抢占内核/多核，另一线程解除映射或修改页表后，旧结果就可能失效。当前单核实验在处理 S 态陷阱时不会仅因时钟中断自动抢占内核，因此不能把这一交错写成已在现有代码中自然发生的事实。
 - **uCore 中的防御与解决方案**：
-  1. **全程持锁消除竞态**：在 `copy_mm()` 调用 `dup_mmap()` 以及 `do_pgfault()` 校验 VMA、检查 PTE、判断 `page_ref` 与更新页表的全过程持有 `lock_mm(mm)`，保证共享地址空间下的页表检查与更新原子化；
-  2. **杜绝内核旁路写**：内核写用户缓冲区（如 `copy_to_user`）始终通过用户虚拟地址访问，由 RISC-V MMU 在 `PTE_W = 0` 时统一触发 `CAUSE_STORE_PAGE_FAULT` 进入 `do_pgfault()` 完成 COW 分裂；若未来引入经 `page2kva` 写物理页的内核路径，必须在持有 `mm_lock` 时显式检查 `!(*ptep & PTE_W)` 并强制先执行 `do_pgfault()`；
-  3. **严格区分只读段与 COW 页**：使用独立标志 `PTE_COW` 且双检 `vma->vm_flags & VM_WRITE`，从根源禁止任何对只读代码段/共享只读页的写时复制放行。
+  1. **全程持锁消除竞态**：在 `copy_mm()` 调用 `dup_mmap()` 以及 `do_pgfault()` 校验 VMA、检查 PTE、判断 `page_ref` 与更新页表的全过程持有 `lock_mm(mm)`，串行化这些已使用同一把锁的路径；若增加解除映射、内核直接写或多核支持，所有相关路径也必须遵守同一同步协议，不能认为这两处加锁就解决了全部竞态；
+  2. **杜绝内核旁路写**：内核写用户缓冲区（如 `copy_to_user`）始终通过用户虚拟地址访问，由 RISC-V MMU 在 `PTE_W = 0` 时统一触发 `CAUSE_STORE_PAGE_FAULT` 进入 `do_pgfault()` 完成 COW 分裂；若未来引入经 `page2kva` 写物理页的内核路径，必须先完成 COW 再获取实际写入目标。现有 `do_pgfault()` 自己取得 `mm_lock`，该锁不可重入，调用者不能持有同一把锁再次调用它。可拆出仅供持锁方调用的内部处理函数，在同一临界区完成检查、分裂、重新查表与写入；也可先调用公共缺页函数，再加锁重新验证并固定目标页，禁止沿用旧的物理页指针；
+  3. **严格区分只读段与 COW 页**：使用独立标志 `PTE_COW` 且双检 `vma->vm_flags & VM_WRITE`，禁止把真正只读段误当成可写 COW 页。
+
+**实测对照验证（`make "DEFS+=-DTEST_DIRTY_COW" qemu`）：**在 `code/kern/mm/vmm.c` 中新增受 `#ifdef TEST_DIRTY_COW` 宏开关控制的 `check_dirty_cow()`（默认构建与 `make grade` 130/130 完全不受影响），在 `va=0x1000000` 构造两组父子 COW 共享页并实测对比：
+
+1. **漏洞对照（`[Dirty COW Demo]`）**：初始父子共享物理页 `pa=0x804bc000`（`ref=2`，内容均为 `"ORIGINAL_SECRET"`）。仅通过 `user_mem_check` 校验 VMA 后直接经 `page2kva` 旁路写入 `"DIRTY_COW_HACKED"`，父子仍指向同一物理页 `0x804bc000`（`ref=2`），父进程读到的内容已被污染为 `"DIRTY_COW_HACKED"`。
+2. **修复对照（`[Dirty COW Fix ]`）**：初始父子共享物理页 `pa=0x804c3000`（`ref=2`，内容均为 `"ORIGINAL_SECRET"`）。写前检查 `!(*ptep & PTE_W)` 并强制调用 `do_pgfault(child_mm, CAUSE_STORE_PAGE_FAULT, la)` 完成 COW 分裂后重新查表写入 `"SAFE_CHILD_WRITE"`；写入后父进程保持 `pa=0x804c3000`（`ref=1`，内容 `"ORIGINAL_SECRET"`），子进程分裂至独立物理页 `pa=0x804c8000`（`ref=1`，内容 `"SAFE_CHILD_WRITE"`），隔离成功，随后完整回收全部临时页并输出 `check_dirty_cow() succeeded!` 与 `init check memory pass.`。
+
+![Dirty COW 类比漏洞与修复方案实测对照](./pic/lab5-c-dirty-cow-demo.jpg)
+
+参考：[Dirty COW 说明](https://dirtycow.ninja/)；[Linux 修复后的 `can_follow_write_pte` 与 `FOLL_COW` 检查](https://github.com/torvalds/linux/blob/19be0eaffa3ac7d8eb6784ad9bdbc7d67ed8e619/mm/gup.c#L58)。
 
 
 ### Challenge 2：用户程序的预加载与装载（思考题）
@@ -581,15 +592,15 @@ Lab5 的启动实验在文件系统机制完成之前运行。所以需要通过
 
 2. **COW 专项测试（`make build-cowtest && make qemu`）**：跨 4 页数据共享读、部分页写分裂、单引用恢复可写与三级嵌套 `fork` 全部通过，输出 `cowtest pass.` 及 `init check memory pass.`（见 Challenge 1 第 3 节截图）。
 
-3. **官方评分脚本（`make grade`）与 `forktest` 联调定位**：当前已通过 12/13 项（123/130），`badsegment`、`divzero`、`softint`、`faultread`、`faultreadkernel`、`hello`、`testbss`、`pgdir`、`yield`、`badarg`、`exit`、`spin` 全部 `OK`；`forktest` 的全部 32 个子进程运行与回收均正常输出 `forktest pass.` 和 `all user-mode processes have quit.`，仅在最后 `proc.c:927` 命中了与 SLOB 缓存扩容冲突的 `assert(nr_free_pages() == free_pages_before)`。待模块二调整该断言及模块一补齐 `print_ticks()` 后即可复跑 130/130 最终截图。
+3. **官方评分脚本（`make grade`）与 `forktest` 联调定位**：早期联调通过 12/13 项（123/130），`badsegment`、`divzero`、`softint`、`faultread`、`faultreadkernel`、`hello`、`testbss`、`pgdir`、`yield`、`badarg`、`exit`、`spin` 全部 `OK`；`forktest` 的全部 32 个子进程运行与回收均正常输出 `forktest pass.` 和 `all user-mode processes have quit.`，仅在最后 `proc.c:927` 命中了与 SLOB 缓存扩容冲突的 `assert(nr_free_pages() == free_pages_before)`。该结果保留为问题定位记录，后续修正及最终结果见下文。
 
-![make grade 当前 123/130 实测结果](./pic/lab5-c-make-grade-123.jpg)
+![make grade 早期 123/130 实测结果](./pic/lab5-c-make-grade-123.jpg)
 
 ![forktest 复现定位到 proc.c:927 SLOB 扩容断言](./pic/lab5-c-forktest-slob-assert.jpg)
 
-最终，在模块二对该断言进行调整，并且在模块一补齐`print_ticks()` 后复跑官方评分脚本（`make grade`）截图如下：
+最终，提交 `9790138` 将资源检查改为 PMM 空闲字节与 SLOB 可复用字节合计相等，并补齐 `print_ticks()`。复跑官方评分脚本（`make grade`）的截图显示 **13/13 项全部通过，Total Score: 130/130**：
 
-![make grade 复跑](pic/lab5-make-grade.png)
+![make grade 最终 130/130](./pic/lab5-make-grade.png)
 ---
 
 ## 六、实验总结与收获
@@ -621,7 +632,7 @@ Lab5 的启动实验在文件系统机制完成之前运行。所以需要通过
 
 提示词中先写明输入来自哪份 Trap 帧，返回值写回哪个寄存器，再写进程状态和资源回收的边界，能够直接与源码和课程测试对照。遇到编辑器诊断时，我以实际编译日志核对，使用强制重编译确认工具链确实处理了修改后的文件。特权级切换与退出后的回收还需要看运行证据。
 
-在功能模块三与 COW 开发中，先用四段式提示词严格限定可修改文件范围和 `[RELY]` 依赖后，无上下文 AI 在动手修改前主动发现了两处真实框架冲突（`default_pmm.h` 的 `extern free_area` 链接冲突以及官方框架 `exit_range()` 的 Sv39 中间级页目录回收缺陷），先暂停请求确认而非盲目强改，避免了隐藏的编译报错与内存泄漏；随后结合 WSL 真实输出排查 `forktest`，迅速将问题定位到 SLOB 缓存与 `proc.c:927` 断言的交互细节，验证了“严格边界 Spec + 实验者实测闭环”的高效性。
+在功能模块三与 COW 开发中，先用四段式提示词严格限定可修改文件范围和 `[RELY]` 依赖后，无上下文 AI 在动手修改前主动发现了两处真实框架冲突（`default_pmm.h` 的 `extern free_area` 链接冲突以及官方框架 `exit_range()` 的 Sv39 中间级页目录回收缺陷），先暂停请求确认而非盲目强改，避免了隐藏的编译报错与内存泄漏；随后结合 WSL 真实输出排查 `forktest`，将问题定位到 SLOB 缓存与早期 `proc.c:927` 断言的交互细节，后续保留资源检查并修正统计口径，而不是删除断言，验证了“严格边界 Spec + 实验者实测闭环”的高效性。
 
 ---
 
