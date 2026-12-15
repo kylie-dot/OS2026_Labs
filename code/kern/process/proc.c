@@ -310,8 +310,8 @@ static int
 copy_mm(uint32_t clone_flags, struct proc_struct *proc)
 {
     struct mm_struct *oldmm = current->mm;
-    if (oldmm == NULL) return 0;
-    if (clone_flags & CLONE_VM)
+    if (oldmm == NULL) return 0;    //当前是内核线程，没有用户空间
+    if (clone_flags & CLONE_VM)     //同一进程内创建共享地址空间的线程
     {
         mm_count_inc(oldmm);
         proc->mm = oldmm;
@@ -319,13 +319,13 @@ copy_mm(uint32_t clone_flags, struct proc_struct *proc)
         return 0;
     }
     struct mm_struct *mm = mm_create();
-    if (mm == NULL) return -E_NO_MEM;
+    if (mm == NULL) return -E_NO_MEM;  
     if (setup_pgdir(mm) != 0)
     {
         mm_destroy(mm);
         return -E_NO_MEM;
     }
-    lock_mm(oldmm);
+    lock_mm(oldmm);    //互斥锁保护下复制
     int ret = dup_mmap(mm, oldmm);
     unlock_mm(oldmm);
     if (ret != 0)
@@ -655,19 +655,19 @@ do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf)
 {
     if (nr_process >= MAX_PROCESS) return -E_NO_FREE_PROC;
     struct proc_struct *proc = alloc_proc();
-    if (proc == NULL) return -E_NO_MEM;
+    if (proc == NULL) return -E_NO_MEM;    //失败直接返回
     proc->parent = current;
     assert(current->wait_state == 0);
     int ret = setup_kstack(proc);
-    if (ret != 0) goto bad_proc;
+    if (ret != 0) goto bad_proc;         //失败后跳到bad_proc释放PCB
     ret = copy_mm(clone_flags, proc);
-    if (ret != 0) goto bad_kstack;
+    if (ret != 0) goto bad_kstack;       //失败后跳到bad_kstack释放内核栈，再释放PCB
     copy_thread(proc, stack, tf);
     bool intr_flag;
     local_intr_save(intr_flag);
-    proc->pid = get_pid();
+    proc->pid = get_pid();   //申请PID
     hash_proc(proc);
-    set_links(proc); // set_links 内部已经递增 nr_process。
+    set_links(proc); // 挂入父进程的子链，set_links 内部已经递增 nr_process
     local_intr_restore(intr_flag);
     wakeup_proc(proc);
     return proc->pid;

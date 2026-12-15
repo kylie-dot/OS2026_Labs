@@ -328,7 +328,7 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
 
 
 //lab5 function3 2411333
-int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share)
+int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share)    
 {
     assert(start % PGSIZE == 0 && end % PGSIZE == 0 && USER_ACCESS(start, end));
     do
@@ -357,7 +357,7 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
                 else if ((ret = page_insert(to, page, start, perm)) != 0)
                     return ret;
             }
-            else
+            else    //share==false，基础深拷贝模式
             {
                 struct Page *npage = alloc_page();
                 if (npage == NULL) return -E_NO_MEM;
@@ -372,7 +372,7 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 }
 
 //lab4 请补充你在lab4中的代码 2411333
-int page_insert(pde_t *pgdir, struct Page *page, uintptr_t la, uint32_t perm)
+int page_insert(pde_t *pgdir, struct Page *page, uintptr_t la, uint32_t perm)  //处理了同页改权限、异页替换ref并刷tlb
 {
     pte_t *ptep = get_pte(pgdir, la, 1);
     if (ptep == NULL) return -E_NO_MEM;
