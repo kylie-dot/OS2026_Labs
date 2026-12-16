@@ -66,6 +66,7 @@ struct proc_struct
     uint32_t lab6_stride;                   // For lab6 only: the current stride of the process
     uint32_t lab6_priority;                 // For lab6 only: the priority of process, set by lab6_set_priority(uint32_t)
     uint64_t vruntime;                      // CFS virtual runtime, initialized to zero in alloc_proc
+    size_t sjf_last_burst_ticks;            // SJF last CPU burst length in ticks
 };
 
 #define PF_EXITING 0x00000001 // getting shutdown
