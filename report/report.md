@@ -1,4 +1,400 @@
+# 操作系统实验报告
+
+## 实验基本信息
+
+| 项目 | 内容 |
+| --- | --- |
+| **实验名称** | Lab 6　进程调度 |
+| **小组成员** | 2413497-姚嘉乐、2411333-吴卓彦、2410690-王睿瑜 |
+| **完成日期** | 2026-12-17 |
+
+### 小组分工
+
+| 成员 | 代码与实验任务 | 报告任务 |
+| --- | --- | --- |
+| 2413497-姚嘉乐（A） | 迁移 Lab2～Lab5，更新 PCB 初始化、时钟中断和 `schedule()`，完成整机联调 | 实验整体逻辑、功能模块一及框架理解题、测试与验证、实验总结和统稿 |
+| 2411333-吴卓彦（B） | 实现 RR、FIFO、非抢占式 SJF，设计对照负载和统计工具 | 功能模块二、Challenge 1 的实现与实验设计、对应提示词 |
+| 2410690-王睿瑜（C） | 实现斜堆版 Stride 和简化 CFS，验证回绕比较、加权调度及唤醒行为 | 功能模块三、Challenge 2 的实现与分析、对应提示词 |
+
+---
+
+## 一、实验目的
+
+1. 理解从时钟中断到进程切换的过程，区分提出调度请求、选择进程和切换上下文的时机。
+2. 掌握 uCore 调度类和运行队列的使用方法，在同一调度框架下实现 RR 和 Stride。
+3. 用相同的用户程序观察等时间片轮转和按权重分配 CPU 的区别，结合进程等待与退出理解阻塞和唤醒。
+
+---
+
+## 二、实验环境
+
+| 成员 | AI 编程工具 | 底层模型 |
+| --- | --- | --- |
+| 2413497-姚嘉乐 | VS Code | Codex 6.3Astra |
+| 2411333-吴卓彦 | Claude Code（终端 Agent） | GPT-6.2Sol |
+| 2410690-王睿瑜 | VS Code | Codex 6.2Sol |
+
+---
+
+## 三、实验整体逻辑分析
+
+### 3.1 从等待子进程到分配 CPU 时间
+
+在 Lab5 的 `exit` 程序中，父进程创建子进程后就调用 `waitpid()`。如果子进程还没有退出，父进程就要让出 CPU，等子进程退出后才能继续执行。Lab6 的 `priority` 程序则让五个子进程同时参与计算。当多个进程都处于就绪状态时，内核该先选谁，又该让它连续执行多久？
+
+Lab5 的 `schedule()` 在全局进程链表中从当前位置向后查找，遇到第一个可运行进程就选中它。Lab6 把等待使用 CPU 的进程单独组织起来。进程被唤醒、主动让出 CPU 或用完时间片时，调度框架根据进程状态安排入队和出队，调度类决定选取顺序。这样，同一组子进程可以按队列顺序轮转，也可以按各自的权重分享 CPU。
+
+### 3.2 功能的逐步实现
+
+1. **恢复进程运行所需的前序功能。** 子进程要有独立的 PCB、内核栈和执行现场，父进程也要能等待并回收子进程。先把这些功能补齐，才能用用户程序观察调度结果。
+2. **把进程接入调度框架。** 创建时初始化调度字段，就绪时入队。时钟中断把节拍交给调度类，时间片耗尽时设置 `need_resched`。从用户态陷入内核的进程在返回前检查这个标志。
+3. **用统一接口实现不同的选取规则。** RR 从队首取进程，Stride 从斜堆取出累计值最小的进程。两者选出进程后，都由 `schedule()` 负责出队并决定是否调用 `proc_run()`。
+4. **比较调度结果。** 保持 `priority` 的计算内容和优先级设置相同，分别用 RR、Stride 和简化 CFS 运行。再用 `exit` 和 `waitkill` 观察进程在等待、唤醒和退出时能否正常完成调度。
+
+---
+
 ## 四、实验内容与实现
+
+### 功能模块一　调度器框架准备、代码更新与理解
+
+**负责人**　2413497-姚嘉乐
+
+#### 模块功能描述
+
+一个进程从创建到第一次运行，先由 `alloc_proc()` 准备调度字段，等 `do_fork()` 建好执行现场、分配 PID 并登记父子关系后，再由 `wakeup_proc()` 将它放进运行队列。进程获得 CPU 后，时钟中断负责把节拍交给调度类。执行 `schedule()` 时，框架根据进程当前的状态决定它能否再次参与选择。
+
+#### 任务一　更新进程控制块初始化
+
+##### 核心函数及实现思路
+
+`code/kern/process/proc.c` 中的 `alloc_proc()` 已经用 `memset(proc, 0, sizeof(*proc))` 清零整个 PCB。因此 `time_slice`、`lab6_stride`、`vruntime` 和 `sjf_last_burst_ticks` 初值均为 0。在原有链表初始化之后，补充了以下四行。
+
+```c
+proc->rq = NULL;
+list_init(&proc->run_link);
+skew_heap_init(&proc->lab6_run_pool);
+proc->lab6_priority = 1;
+```
+
+`list_link` 负责把进程挂到全局进程链表上，`run_link` 记录它在运行队列中的位置。例如，父进程调用 `waitpid()` 进入睡眠后，内核仍能在全局进程链表里找到它，调度器却要等它被唤醒后才能将它重新入队。这两个节点因此要分别初始化。
+
+##### Spec 与提示词设计
+
+我们从第一次入队的条件反推初值。RR 要求 `proc->rq == NULL`，且 `run_link` 的前驱和后继都指向节点自身。Stride 要求斜堆节点可以独立插入。新进程先使用权重 1，首次入队时再由具体算法分配时间片。
+
+##### 最终提示词
+
+```text
+[PROMPT]
+
+请完成 RISC-V uCore Lab6 功能模块一的任务一：更新进程控制块初始化。
+
+在 code/kern/process/proc.c 中找到以下实验标记：
+
+//lab6 function1-1 YOUR CODE update alloc_proc
+
+将 YOUR CODE 替换为学号 2413497，并在已有 alloc_proc() 函数的基础上补充 Lab6 新增调度字段的初始化逻辑。
+
+遵循最小改动原则，保留前序实验的初始化代码和实验标记，仅修改该函数及对应标记，不修改其他文件和函数。
+
+[RELY]
+
+可以使用以下已有的数据结构和接口：
+
+- kern/process/proc.h 中的 struct proc_struct。
+- kern/schedule/sched.h 中的 struct run_queue 和 struct sched_class。
+- libs/list.h 中的 list_init()。
+- libs/skew_heap.h 中的 skew_heap_init()。
+- alloc_proc() 中已有的 kmalloc() 和 memset()。
+
+当前项目已实现 RR、Stride、FIFO、SJF 和简化 CFS 调度算法，可以参考 kern/schedule/ 下对应的实现。
+
+[GUARANTEE]
+
+更新以下函数：
+
+static struct proc_struct *alloc_proc(void);
+
+保证新创建的进程具有确定、合法的初始调度状态，能够兼容现有调度算法，同时保持原有 PCB 初始化逻辑、函数签名及返回值语义不变。
+
+[SPECIFICATION]
+
+1. rq 初始化为 NULL，表示进程尚未加入任何运行队列。
+2. run_link 使用 list_init() 初始化为独立的双向循环链表节点。
+3. time_slice 初始化为 0，在首次入队时由具体调度算法分配时间片。
+4. lab6_run_pool 使用 skew_heap_init() 初始化，保证斜堆节点的父子指针均为空。
+5. lab6_stride 初始化为 0，表示尚未累计调度步长。
+6. lab6_priority 初始化为 1，提供合法的默认优先级，避免计算步长时出现除零问题。
+7. vruntime 初始化为 0，表示尚未累计 CFS 虚拟运行时间。
+8. sjf_last_burst_ticks 初始化为 0，表示尚无历史 CPU 执行时间记录。
+
+新增初始化逻辑应位于原有 memset() 之后、函数成功返回之前。对于初始值为零的标量字段，可以复用已有的 memset() 清零结果。不得提前将进程加入运行队列，不得修改全局调度状态。
+```
+
+##### 实现迭代过程
+这里其实只要在函数里面增加一点初始化逻辑就可以了，实现非常简单，设计提示词后AI一次便成功完成任务，没有多次迭代。
+
+#### 任务二　更新时钟中断处理
+
+##### 核心函数及实现思路
+
+在 `code/kern/trap/trap.c` 的 `interrupt_handler()` 中，保留中断原因的提取方式，将 S 态时钟中断分支更新为以下逻辑。
+
+```c
+if (cause == IRQ_S_TIMER)
+{
+    clock_set_next_event();
+    ticks++;
+    if (current != NULL)
+    {
+        sched_class_proc_tick(current);
+    }
+}
+```
+
+以 RR 为例，进程刚获得 5 tick 的完整时间片时，第一个节拍只把剩余时间片减到 4。若沿用 Lab5 每拍都设置 `need_resched` 的做法，进程在第一个节拍后就会重新参与调度。把节拍交给 `RR_proc_tick()` 后，进程可以连续用完这 5 个节拍，也可以在此之前主动让出 CPU。
+
+##### Spec 与提示词设计
+
+时钟事件的续订和系统计时需要持续进行，即使 `current` 为空也不能跳过。只有向调度类传递节拍时才需要判断 `current`。空闲进程的特殊处理已经包含在 `sched_class_proc_tick()` 中。
+
+##### 最终提示词
+
+```text
+[PROMPT]
+
+请完成 RISC-V uCore Lab6 功能模块一的任务二：更新时钟中断处理。
+
+在 code/kern/trap/trap.c 中找到以下实验标记：
+
+//lab6 function1-2 YOUR CODE update interrupt_handler
+
+将 YOUR CODE 替换为学号 2413497，并在已有 interrupt_handler() 函数的基础上更新时钟中断处理逻辑，使时钟节拍能够正确传递给统一调度框架。
+
+遵循最小改动原则，仅修改该函数及对应实验标记，保留其他中断处理逻辑，不修改其他文件和函数。
+
+[RELY]
+
+可以使用以下已有的数据结构和接口：
+
+- kern/trap/trap.h 中的 struct trapframe。
+- libs/riscv.h 中的 IRQ_S_TIMER 和 REGBYTES。
+- kern/driver/clock.h 中的 clock_set_next_event() 和 ticks。
+- kern/process/proc.h 中的 current 和 struct proc_struct。
+- kern/schedule/sched.h 中的 sched_class_proc_tick()。
+
+当前调度框架已经实现 sched_class_proc_tick()，负责将时钟节拍分派给具体调度类，并处理空闲进程的特殊情况。
+
+[GUARANTEE]
+
+更新以下函数：
+
+static void interrupt_handler(struct trapframe *tf);
+
+保证时钟中断能够持续触发，正确维护系统时钟计数，并通过统一调度接口驱动当前调度算法的时间片管理及重新调度机制。
+
+[SPECIFICATION]
+
+1. 保留原有中断原因提取方式及 IRQ_S_TIMER 分支判断逻辑。
+2. 每次发生时钟中断时，调用 clock_set_next_event() 设置下一次时钟事件，并将 ticks 递增一次。
+3. 当 current != NULL 时，调用 sched_class_proc_tick(current)，将时钟节拍交给当前调度类处理。
+4. 移除原有直接设置 current->need_resched = 1 的逻辑，由调度框架决定是否需要重新调度。
+5. 保证时钟中断能够持续运行，避免原有 print_ticks() 在 DEBUG_GRADE 模式下触发 panic()，导致 Lab6 测试提前终止。保留 print_ticks() 函数本身。
+6. 不在中断处理函数中直接修改时间片、实现具体调度算法或调用 schedule()，由现有 trap() 返回路径处理重新调度请求。
+```
+
+##### 实现迭代过程
+
+在使用评分脚本进行测试时发现，`make grade` 会定义 `DEBUG_GRADE`，原来的 `print_ticks()` 在这个条件下会调用 `panic()`。按 `sys_gettime()` 每 tick 折算 10 ms 的计时方式，第 100 个节拍只经过了 1000 ms，而 `priority` 要等到计时超过 2000 ms 才统计结果。因此保留了 `print_ticks()` 的定义，去掉了时钟中断中每 100 tick 调用它的分支。
+
+#### 调度框架适配　更新 schedule()
+
+##### 核心函数及实现思路
+
+前两项完成后，`wakeup_proc()` 已经把新就绪的进程交给调度类，但从 Lab5 迁移来的 `schedule()` 仍然沿 `proc_list` 查找下一进程。如果直接运行找到的进程，它在运行队列里的节点就会一直保留。等它阻塞后再次被唤醒，RR 的入队断言便可能发现它已经属于某个队列。
+
+为使进程的运行状态与队列中的记录一致，`code/kern/schedule/sched.c` 中的 `schedule()` 在关闭本地中断后按以下顺序操作。
+
+```c
+current->need_resched = 0;
+if (current->state == PROC_RUNNABLE)
+{
+    sched_class_enqueue(current);
+}
+
+struct proc_struct *next = sched_class_pick_next();
+if (next != NULL)
+{
+    sched_class_dequeue(next);
+}
+else
+{
+    next = idleproc;
+}
+
+next->runs++;
+if (next != current)
+{
+    proc_run(next);
+}
+```
+
+##### Spec 与提示词设计
+
+这里要分别判断两个问题。当前进程还能否运行，决定它要不要重新入队。选出的进程是否就是当前进程，决定是否需要切换上下文。前一个判断在选取之前完成，后一个判断要等选中的进程出队后再做。
+
+##### 最终提示词
+
+```text
+[PROMPT]
+
+请完成 RISC-V uCore Lab6 调度框架中 schedule() 函数的适配。
+
+当前 code/kern/schedule/sched.c 中的 schedule() 仍为前序实验迁移的实现，通过遍历全局进程链表 proc_list 选择下一个可运行进程。
+
+请将其更新为基于 Lab6 统一调度类接口的实现，使其能够支持不同调度算法的切换。
+
+遵循最小改动原则，仅修改 schedule() 函数，保留原有实验标记，并添加 //lab6 2413497 标记，不修改其他文件和函数。
+
+[RELY]
+
+可以使用以下已有的数据结构和接口：
+
+- kern/process/proc.h 中的 struct proc_struct、current、idleproc 和 PROC_RUNNABLE。
+- kern/schedule/sched.h 中的 struct sched_class 和 struct run_queue。
+- kern/schedule/sched.c 中已有的调度类封装接口：
+  - sched_class_enqueue(proc)
+  - sched_class_dequeue(proc)
+  - sched_class_pick_next()
+- kern/process/proc.c 中的 proc_run()。
+
+当前 sched_class_enqueue() 已经包含对 idleproc 的过滤逻辑，具体调度算法负责维护运行队列、进程数量、时间片及调度相关状态。
+
+[GUARANTEE]
+
+更新以下函数：
+
+void schedule(void);
+
+保证调度过程通过统一调度类接口完成进程的入队、选择和出队，正确处理当前进程状态、空运行队列及上下文切换，同时保持调度框架与具体调度算法解耦。
+
+[SPECIFICATION]
+
+1. 使用 local_intr_save() 保存并关闭本地中断，保护整个调度过程。
+2. 将 current->need_resched 清零，表示本次调度请求已得到处理。
+3. 如果当前进程处于 PROC_RUNNABLE 状态，调用 sched_class_enqueue(current) 将其重新加入运行队列。阻塞和退出的进程不得重新入队。
+4. 调用 sched_class_pick_next() 选择下一个可运行进程，不再遍历 proc_list。
+5. 如果成功选中进程，调用 sched_class_dequeue(next) 将其从运行队列中移除，即使选中的进程仍为 current 也需要执行出队操作。
+6. 如果运行队列为空，即选择结果为 NULL，则选择 idleproc 作为下一个运行进程。
+7. 将选中进程的 runs 字段递增一次。
+8. 仅当 next != current 时调用 proc_run(next) 执行进程切换。
+9. 调度结束后使用 local_intr_restore() 恢复原有中断状态。
+10. 不直接操作运行队列内部数据结构，不自行修改时间片、优先级或其他调度算法专属字段，不在 schedule() 中实现任何具体调度策略。
+```
+
+##### 实现迭代过程
+
+同样，没有经过多次迭代。
+
+#### 任务三　理解调度器框架的实现
+
+##### 1. 调度类结构体分析
+
+`struct sched_class` 中的 `name` 用于输出调度类名称，其余五个函数指针规定了框架能对调度类执行的操作。
+
+| 函数指针 | 调用时机 | 调度类负责的工作 |
+| --- | --- | --- |
+| `init(rq)` | `sched_init()` 选定调度类并设置最大时间片后 | 初始化空队列、计数和算法所需的附加状态。 |
+| `enqueue(rq, proc)` | 进程首次就绪、被唤醒，或当前进程仍可运行并参与下一轮选择时 | 按策略插入进程，更新队列归属和数量，按需补充时间片。 |
+| `pick_next(rq)` | `schedule()` 安排好当前进程的去向后 | 返回获选的进程，队列为空时返回 `NULL`。Stride 还会更新获选进程的累计值。 |
+| `dequeue(rq, proc)` | 框架选出普通进程后，切换上下文之前 | 摘下节点，清除所属队列并减少队列计数。 |
+| `proc_tick(rq, proc)` | 普通进程运行期间发生时钟中断时 | 按策略更新运行时间或剩余时间片，在需要时设置 `need_resched`。 |
+
+同一次 `sched_class_pick_next()` 调用，在 RR 下查看链表首项，在 Stride 下查看斜堆堆顶。通过函数指针把这两种实现放在同一个接口后，`schedule()` 只需要处理返回的进程指针。以后增加策略时，进程创建、等待、退出和上下文切换代码都可以继续使用。
+
+##### 2. 运行队列结构体分析
+
+在本组的 Lab5 代码中，`sched.h` 只声明了 `schedule()` 和 `wakeup_proc()`，还没有独立的 `struct run_queue`。Lab6 保留了用于管理进程的 `proc_list`，另设 `run_queue` 管理正在等待 CPU 的进程。
+
+| 比较项 | Lab5 | Lab6 |
+| --- | --- | --- |
+| 查找范围 | 遍历 `proc_list`，逐个判断 `state` | 从已入队的可运行进程中选择 |
+| PCB 中的节点 | `list_link` | 保留 `list_link`，另有 `run_link` 与 `lab6_run_pool` |
+| 运行中的普通进程 | 仍在全局链表中 | 仍在全局链表中，已从运行队列摘下 |
+| 队列状态 | 调度时临时查找候选者 | `proc_num` 记录等待进程数，`max_time_slice` 给出时间片上限 |
+
+RR 从队首取出下一个进程，把刚用完时间片的进程放到队尾。双向链表能在常数时间内完成这两步。Stride 每次都要找累计值最小的进程，如果用无序链表就要逐项比较。斜堆把最小项放到堆顶，插入和删除堆顶时通过合并子堆维护顺序。运行队列因此同时保留链表头和斜堆根指针，具体使用哪一种取决于当前调度类。小组实现的简化 CFS 复用链表，并用 `min_vruntime` 记录虚拟运行时间基准。
+
+##### 3. 调度器框架函数分析
+
+| 函数 | Lab5 的行为 | Lab6 的变化 |
+| --- | --- | --- |
+| `sched_init()` | 没有单独的调度类初始化过程 | 绑定调度类，准备全局队列，再调用所选调度类的 `init()`。 |
+| `wakeup_proc()` | 将进程恢复为 `PROC_RUNNABLE`，清除等待状态 | 对刚转为可运行且不等于 `current` 的进程，还要调用入队接口。重复唤醒已就绪的进程时发出警告。 |
+| `schedule()` | 从全局链表中找下一个可运行进程 | 先处理原进程，再通过调度类选择并移出下一进程，最后决定是否切换。 |
+
+以父进程等待子进程为例，`do_wait()` 将父进程的状态改为 `PROC_SLEEPING`，设置 `WT_CHILD` 后调用 `schedule()`。父进程不再入队。等子进程在 `do_exit()` 中记录好退出码，再调用 `wakeup_proc()`，父进程才重新进入候选队列。此时父进程已经就绪，具体何时继续执行由调度类决定。
+
+##### 4. 调度类初始化流程
+
+```text
+kern_init()
+  ├─ 清零 BSS，初始化控制台并输出内核信息
+  ├─ dtb_init() → pmm_init() → pic_init() → idt_init() → vmm_init()
+  ├─ sched_init()
+  │    ├─ 初始化 timer_list，令 sched_class 指向 default_sched_class
+  │    ├─ rq 指向静态队列 __rq，设置 max_time_slice = 5
+  │    └─ sched_class->init(rq) → RR_init(rq)，输出调度类名称
+  ├─ proc_init() → 建立 idleproc，创建并唤醒 initproc
+  └─ clock_init() → intr_enable() → cpu_idle() → schedule()
+```
+
+`default_sched_class` 在 `default_sched.c` 中定义，五个函数指针分别指向 RR 的实现。`sched_init()` 必须先于 `proc_init()` 执行，因为后者创建 `initproc` 时就会通过 `do_fork()` 调用 `wakeup_proc()`，这也是第一次往运行队列中插入进程。启动时 `idleproc->need_resched` 已置位，进入 `cpu_idle()` 后便可以选中 `initproc`。
+
+##### 5. 进程调度流程及 need_resched 的作用
+
+下图以用户进程运行期间发生的时钟中断为主线，同时给出进程创建、阻塞和退出进入调度框架的位置。
+
+```mermaid
+flowchart TD
+    W["新建进程或等待条件满足"] --> U["wakeup_proc 恢复可运行状态"]
+    U --> V["新就绪的非当前普通进程调用 enqueue"]
+    V --> Q["在运行队列中等待选择"]
+    T["用户态发生时钟中断"] --> H["__alltraps → trap → interrupt_handler"]
+    H --> K["设置下一次时钟事件，ticks 加一"]
+    K --> P["sched_class_proc_tick → 当前调度类的 proc_tick"]
+    P --> R{"返回用户态前 need_resched 是否置位？"}
+    Y["do_yield 设置 need_resched"] --> R
+    R -->|否| B["恢复原进程的用户现场"]
+    R -->|是| S["schedule 保存并关闭中断，清除调度请求"]
+    D["do_wait 阻塞或 do_exit 退出"] --> S
+    I["cpu_idle 发现调度请求"] --> S
+    S --> A{"当前进程仍可运行且不是 idle？"}
+    A -->|是| E["enqueue 将当前进程重新入队"]
+    A -->|否| N["pick_next 选择下一进程"]
+    E --> N
+    Q -.-> N
+    N --> F{"选到了普通进程？"}
+    F -->|是| G["dequeue 将获选进程移出队列"]
+    F -->|否| J["选择 idleproc"]
+    G --> C["增加 next 的 runs"]
+    J --> C
+    C --> X{"next 与 current 不同？"}
+    X -->|是| L["proc_run 切换页表，刷新 TLB，调用 switch_to"]
+    X -->|否| M["恢复中断状态，当前进程继续执行"]
+    L --> O["从目标进程保存的上下文或首次入口继续执行"]
+```
+
+`need_resched` 记录的是一次尚未处理的调度请求。假设 P1 还剩 1 tick，P2 已在 RR 队列中等待。时钟中断使 P1 的时间片降到 0，`RR_proc_tick()` 将标志置位。到这里 CPU 仍在执行 P1 的内核代码。`trap()` 确认本次中断来自用户态、进程也没有退出请求后，才调用 `schedule()`。
+
+P1 入队后顺序为 P2、P1。选中并摘下 P2 后，队列中只剩 P1。`proc_run()` 更新 `current` 和 `satp`，刷新 TLB，再由 `switch_to()` 保存 P1 的内核上下文并恢复 P2 的上下文。等 P1 下次获选，它会从自己上一次切换出去的位置继续执行，最终经 `__trapret` 和 `sret` 返回用户态。
+
+##### 6. 调度算法切换机制
+
+以从 RR 切换到 Stride 为例，`default_sched_stride.c` 实现五个回调并定义 `stride_sched_class`，`default_sched.h` 给出外部声明。Makefile 已经收集 `kern/schedule/` 目录中的源文件。将 `sched_init()` 中的赋值改为 `sched_class = &stride_sched_class;`，重新编译并启动，就能从串口看到 `sched class: stride_scheduler`。
+
+这次切换在启动时生效，新队列由 `stride_init()` 初始化。如果要添加一种需要额外记账信息的算法，还要给 PCB 或运行队列增加相应的字段，并明确新建进程和唤醒进程的初值。简化 CFS 中的 `vruntime` 和 `min_vruntime` 就是这样的例子。
+
 
 ### 功能模块二　RR 时间片轮转
 
@@ -420,3 +816,95 @@ proc.c 和 Makefile，并按现有 struct sched_class 接口实现以下规格�
 先明确每个实际运行 tick 如何计入虚拟时间，再把“仅有一个进程持续运行、另一个进程长期睡眠”的场景放入测试。这个场景可以检验就绪链表为空时 `min_vruntime` 是否仍然推进。生成代码后通过了 CFS 对象文件交叉编译、同权重与加权测试、唤醒测试以及已有 Stride 回归测试。
 
 当前框架中 `wakeup_proc()` 已提供唤醒入队入口，宿主测试可以模拟阻塞与唤醒时序。当前版本的 `SYS_sleep` 只有编号，`do_wait()` 也尚未实现，真实内核环境中的阻塞与唤醒验证仍待联调。
+
+---
+
+<a id="lab6-tests"></a>
+
+## 五、测试与验证
+
+补齐中断处理、系统调用和 `do_wait()` 后，我们在 WSL 的 `code/` 目录下重新编译内核。先用默认的 RR 调度器运行 `exit`，再运行课程评分和各调度类的用户程序。
+
+### 5.1 基础启动与进程管理验证
+
+默认配置下执行 `make qemu`，内核加载 `RR_scheduler` 并运行 `exit`。父进程等待 PID 3 的子进程退出，随后输出 `waitpid 3 ok.`、`exit pass.` 和 `init check memory pass.`，父子进程的等待与回收正常完成。
+
+![图 1　RR 下启动内核并运行 exit](./pic/lab6-rr-exit.png)
+
+### 5.2 官方评分测试
+
+执行 `make grade` 后，RR 和 Stride 调度器的注入测试、`priority` 程序及内核初始化输出检查均为 `OK`，总分为 **60/60**。
+
+![图 2　Lab6 官方评分结果](./pic/lab6-make-grade.png)
+
+### 5.3 RR 时间片轮转测试
+
+执行 `make clean && make build-priority && make qemu`。五个子进程的优先级从 1 到 5，计算次数都在 98 万至 99.2 万之间，程序输出 `1 1 1 1 1`，符合 RR 等时间片轮转的预期。
+
+![图 3　RR 下五个子进程的计算次数](./pic/lab6-rr-priority.png)
+
+### 5.4 Stride 加权调度测试
+
+切换到 `stride_sched_class`，重新编译并运行同一个 `priority` 程序。优先级从 1 增加到 5 时，计算次数从 39.2 万逐级增加到 118.4 万，程序输出 `1 1 2 2 3`。本次运行中，优先级高的进程完成了更多计算。
+
+![图 4　Stride 下五个子进程的计算次数](./pic/lab6-stride-priority.png)
+
+### 5.5 CFS 加权调度与阻塞唤醒测试
+
+切换到 `cfs_sched_class` 后，分别使用 `make build-priority`、`make build-exit` 和 `make build-waitkill` 构建镜像。每次构建前执行 `make clean`，构建后执行 `make qemu`。
+
+**加权调度。** `priority` 输出 `1 2 3 3 4`。权重为 1 的子进程完成了 29.6 万次计算，权重为 5 的子进程完成了 126 万次，计算量随权重增加。
+
+![图 5　简化 CFS 下的 priority 测试](./pic/lab6-cfs-priority.png)
+
+**等待与唤醒。** `exit` 中父进程先进入等待，子进程退出后，父进程恢复执行并取得正确的退出码。串口依次输出 `waitpid 3 ok.` 和 `exit pass.`。
+
+![图 6　简化 CFS 下父进程等待并回收子进程](./pic/lab6-cfs-exit.png)
+
+**终止与回收。** `waitkill` 中第二个子进程先后对正在等待的父进程和忙等的第一个子进程调用 `kill()`。串口输出 `kill parent ok.`、`kill child1 ok.`，最后通过内存回收检查。
+
+![图 7　简化 CFS 下的 waitkill 测试](./pic/lab6-cfs-waitkill.png)
+
+### 5.6 不同调度算法的实验结果对比
+
+下表按优先级列出三次 `priority` 测试中父进程收集到的计算次数（`acc`）。最后一行是程序以优先级 1 的进程为基准计算并取整后的相对值。
+
+| 子进程优先级 | RR | Stride | 简化 CFS |
+| ---: | ---: | ---: | ---: |
+| 1 | 992,000 | 392,000 | 296,000 |
+| 2 | 992,000 | 576,000 | 580,000 |
+| 3 | 980,000 | 796,000 | 776,000 |
+| 4 | 984,000 | 976,000 | 976,000 |
+| 5 | 992,000 | 1,184,000 | 1,260,000 |
+| **sched result** | **1 1 1 1 1** | **1 1 2 2 3** | **1 2 3 3 4** |
+
+在相同负载下，RR 的五个计数接近，Stride 和简化 CFS 的计数都随优先级递增。
+
+Challenge 1 已实现 FIFO、非抢占式 SJF 等，调度算法在不同指标上的差异分析待补充。
+
+---
+
+## 六、实验总结与收获
+
+### 6.1 对操作系统的理解
+
+#### 实验知识点与 OS 原理的对应
+
+| 原理知识 | 在本次实验中的体现 |
+| --- | --- |
+| 调度机制与调度策略 | `schedule()` 规定何时入队、选取和出队。RR 看队首，Stride 看堆顶，选择规则由调度类给出。 |
+| 进程状态与就绪队列 | uCore 的 `PROC_RUNNABLE` 同时涵盖正在运行和等待 CPU 的进程。区分两者还要看 `current` 和队列归属。 |
+| 抢占与调度时机 | 时钟中断使内核有机会收回 CPU。普通进程的时间片耗尽时先设置 `need_resched`，从用户态陷入的执行流在返回前处理该请求。 |
+| 阻塞与唤醒 | 父进程调用 `do_wait()` 后可能在时间片尚有剩余时阻塞。子进程退出会唤醒父进程，父进程再次获选后才继续检查等待条件。 |
+| 上下文切换 | `trapframe` 保存陷入前的寄存器和返回地址，`context` 保存内核切换所需的寄存器。若重新选中自己，执行了调度但没有发生上下文切换。 |
+| 调度公平性 | RR 按时间片轮转，Stride 按获选次数和步长累计，简化 CFS 按实际经过的 tick 和权重累计虚拟运行时间。进程主动让出 CPU 时，获选次数和实际运行时长可能不同。 |
+| 非抢占式调度 | FIFO 按入队顺序执行，SJF 用上一段 CPU 运行时长估计下一段。估计误差会影响选取顺序，首次运行的任务还没有可用的历史记录。 |
+| 临界区保护 | 在单核上，局部关中断可以保护选取和出队之间的队列状态。若其他处理器也能操作同一队列，还需要处理跨核互斥。 |
+
+#### OS 原理中重要但本实验未涉及的知识点
+
+当前内核只维护一条运行队列。多核系统还要决定进程放在哪个核心上、什么时候迁移，以及如何在负载均衡和缓存局部性之间取舍。实验里的优先级用于分配 CPU 份额，也没有给任务规定完成期限。实时任务的可调度性分析、锁竞争引起的优先级反转及优先级继承，都需要在现有模型上增加相应的约束。
+
+### 6.2 AI 协作开发的经验
+
+书写提示词应该要尽量以模块作为单位，这次在实现功能模块一时，由于任务书中这个模块包括三个子任务，所以在代码编写书写提示词时是依据任务进行拆分，此时就可以明显感受到书写的不便利性，每个任务要修改的代码量很少，并且AI需要的最小上下文重复很多，拆开后需要与AI进行多轮交互，不仅提示词书写繁琐而且浪费成本资源。
