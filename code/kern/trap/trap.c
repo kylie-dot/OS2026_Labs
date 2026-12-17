@@ -96,11 +96,60 @@ void print_regs(struct pushregs *gpr)
 extern struct mm_struct *check_mm_struct;
 
 //lab6 function1-2 YOUR CODE update interrupt_handler
+static void interrupt_handler(struct trapframe *tf)
+{
+    uintptr_t cause = tf->cause & ~((uintptr_t)1 << (REGBYTES * 8 - 1));
+    if (cause == IRQ_S_TIMER)
+    {
+        clock_set_next_event();
+        ticks++;
+        if (current != NULL)
+        {
+            current->need_resched = 1;
+        }
+        if (ticks % TICK_NUM == 0)
+        {
+            print_ticks();
+        }
+    }
+}
 
 void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
 
 
 //lab5 请补充你在lab5中的代码
+//lab5 function1 2410690 update exception_handler
+void exception_handler(struct trapframe *tf)
+{
+    switch (tf->cause)
+    {
+    case CAUSE_USER_ECALL:
+        tf->epc += 4;
+        syscall();
+        return;
+    case CAUSE_FETCH_PAGE_FAULT:
+    case CAUSE_LOAD_PAGE_FAULT:
+    case CAUSE_STORE_PAGE_FAULT:
+        if (current != NULL && current->mm != NULL &&
+            do_pgfault(current->mm, (uint32_t)tf->cause, tf->tval) == 0)
+        {
+            return;
+        }
+        break;
+    }
+
+    print_trapframe(tf);
+    if (trap_in_kernel(tf))
+    {
+        panic("unhandled kernel exception");
+    }
+    if (current == NULL)
+    {
+        panic("unhandled user exception without a current process");
+    }
+    cprintf("unhandled user exception in process %d\n", current->pid);
+    do_exit(-E_KILLED);
+}
 
 
 static inline void trap_dispatch(struct trapframe *tf)

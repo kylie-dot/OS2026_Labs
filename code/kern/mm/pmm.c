@@ -88,6 +88,34 @@ size_t nr_free_pages(void)
 }
 
 //lab2 请补充你在lab2中的代码
+static void page_init(void)
+{
+    uintptr_t base = get_memory_base(), size = get_memory_size();
+    if (base == 0 || size == 0)
+        panic("invalid physical memory information");
+    va_pa_offset = PHYSICAL_MEMORY_OFFSET;
+    uintptr_t mem_end = base + size;
+    if (mem_end < base)
+        panic("physical memory range overflow");
+    if (mem_end > PADDR(KERNTOP))
+        mem_end = PADDR(KERNTOP);
+    npage = PPN(mem_end);
+    if (npage <= nbase)
+        panic("no usable physical memory");
+    extern char end[];
+    pages = (struct Page *)ROUNDUP((uintptr_t)end, PGSIZE);
+    for (size_t i = 0; i < npage - nbase; i++)
+    {
+        pages[i].flags = 0;
+        pages[i].property = 0;
+        set_page_ref(&pages[i], 0);
+        SetPageReserved(pages + i);
+    }
+    // 内核映像和页描述符数组均属于保留区。
+    uintptr_t freemem = ROUNDUP(PADDR(pages + (npage - nbase)), PGSIZE);
+    if (PPN(freemem) < npage)
+        init_memmap(pa2page(freemem), npage - PPN(freemem));
+}
 
 // boot_map_segment - setup&enable the paging mechanism
 // parameters
@@ -320,8 +348,71 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
 }
 
 //lab4 请补充你在lab4中的代码
+int page_insert(pde_t *pgdir, struct Page *page, uintptr_t la, uint32_t perm)  //处理了同页改权限、异页替换ref并刷tlb
+{
+    pte_t *ptep = get_pte(pgdir, la, 1);
+    if (ptep == NULL) return -E_NO_MEM;
+    page_ref_inc(page);
+    if (*ptep & PTE_V)
+    {
+        if (pte2page(*ptep) == page) page_ref_dec(page);
+        else page_remove_pte(pgdir, la, ptep);
+    }
+    *ptep = pte_create(page2ppn(page), perm);
+    tlb_invalidate(pgdir, la);
+    return 0;
+}
+
+void page_remove(pde_t *pgdir, uintptr_t la)
+{
+    pte_t *ptep = get_pte(pgdir, la, 0);
+    if (ptep != NULL && (*ptep & PTE_V)) page_remove_pte(pgdir, la, ptep);
+}
 
 //lab5 请补充你在lab5中的代码
+//lab5 function3 2411333
+int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share)
+{
+    assert(start % PGSIZE == 0 && end % PGSIZE == 0 && USER_ACCESS(start, end));
+    do
+    {
+        pte_t *ptep = get_pte(from, start, 0);
+        if (ptep == NULL)
+        {
+            start = ROUNDDOWN(start + PTSIZE, PTSIZE);
+            continue;
+        }
+        if (*ptep & PTE_V)
+        {
+            struct Page *page = pte2page(*ptep);
+            uint32_t perm = (uint32_t)(*ptep & PTE_USER);
+            int ret;
+            if (share)
+            {
+                if ((*ptep & PTE_W) || (*ptep & PTE_COW))
+                {
+                    uint32_t cow_perm = (perm & ~PTE_W) | PTE_COW;
+                    ret = page_insert(from, page, start, cow_perm);
+                    if (ret != 0) return ret;
+                    ret = page_insert(to, page, start, cow_perm);
+                    if (ret != 0) return ret;
+                }
+                else if ((ret = page_insert(to, page, start, perm)) != 0)
+                    return ret;
+            }
+            else    //share==false，基础深拷贝模式
+            {
+                struct Page *npage = alloc_page();
+                if (npage == NULL) return -E_NO_MEM;
+                memcpy(page2kva(npage), page2kva(page), PGSIZE);
+                ret = page_insert(to, npage, start, perm);
+                if (ret != 0) { free_page(npage); return ret; }
+            }
+        }
+        start += PGSIZE;
+    } while (start != 0 && start < end);
+    return 0;
+}
 
 
 

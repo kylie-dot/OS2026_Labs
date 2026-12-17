@@ -206,6 +206,24 @@ kmalloc_init(void)
 }
 
 size_t
+slob_free_bytes(void)
+{
+	size_t units = 0;
+	unsigned long flags;
+	spin_lock_irqsave(&slob_lock, flags);
+	slob_t *block = slobfree;
+	do
+	{
+		// 哨兵占位，不属于 SLOB 可以复用的空间。
+		if (block != &arena)
+			units += block->units;
+		block = block->next;
+	} while (block != slobfree);
+	spin_unlock_irqrestore(&slob_lock, flags);
+	return units * SLOB_UNIT;
+}
+
+size_t
 slob_allocated(void)
 {
 	return 0;
