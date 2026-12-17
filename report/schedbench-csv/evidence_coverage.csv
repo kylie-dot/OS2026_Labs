@@ -1,0 +1,28 @@
+run,policy,case,observed,missing,note
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,mixed,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,long_first,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,staggered,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,mixed,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,long_first,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,staggered,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,mixed,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,long_first,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,staggered,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,mixed,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,long_first,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,staggered,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,mixed,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,long_first,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,staggered,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,mixed,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,long_first,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,staggered,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,mixed,historical_estimate initial_defaults multiple_ready tie_fifo,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,long_first,initial_defaults multiple_ready tie_fifo,historical_estimate,see contender rows for coverage or mismatches
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,staggered,historical_estimate initial_defaults multiple_ready tie_fifo,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,mixed,historical_estimate initial_defaults multiple_ready tie_fifo,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,long_first,initial_defaults multiple_ready tie_fifo,historical_estimate,see contender rows for coverage or mismatches
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,staggered,historical_estimate initial_defaults multiple_ready tie_fifo,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,mixed,historical_estimate initial_defaults multiple_ready tie_fifo,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,long_first,initial_defaults multiple_ready tie_fifo,historical_estimate,see contender rows for coverage or mismatches
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,staggered,historical_estimate initial_defaults multiple_ready tie_fifo,,work jobs only; controller and kernel threads are unobserved

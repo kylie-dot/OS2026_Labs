@@ -1,0 +1,103 @@
+run,policy,case,seq,tick,chosen_pid,chosen_job,expected_pid,matches,logged_estimate,ready_order,observations
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,mixed,4,0,3,medium,3,1,,medium:3@1 short:4@2 long:5@3,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,mixed,6,3,4,short,4,1,,short:4@2 long:5@3 medium:3@5,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,mixed,8,4,5,long,5,1,,long:5@3 medium:3@5 short:4@7,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,mixed,10,9,3,medium,3,1,,medium:3@5 short:4@7 long:5@9,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,mixed,12,11,4,short,4,1,,short:4@7 long:5@9 medium:3@11,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,mixed,14,12,5,long,5,1,,long:5@9 medium:3@11,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,mixed,16,17,3,medium,3,1,,medium:3@11 long:5@15,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,long_first,31,37,6,long,6,1,,long:6@28 short1:7@29 short2:8@30,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,long_first,33,42,7,short1,7,1,,short1:7@29 short2:8@30 long:6@32,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,long_first,35,42,8,short2,8,1,,short2:8@30 long:6@32,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,staggered,47,59,9,long,9,1,,long:9@45 short1:10@46,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,staggered,49,64,10,short1,10,1,,short1:10@46 long:9@48,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,staggered,52,65,9,long,9,1,,long:9@48 short2:11@51,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-1.log,rr,staggered,54,66,11,short2,11,1,,short2:11@51 long:9@53,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,mixed,4,1,3,medium,3,1,,medium:3@1 short:4@2 long:5@3,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,mixed,6,5,4,short,4,1,,short:4@2 long:5@3 medium:3@5,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,mixed,8,6,5,long,5,1,,long:5@3 medium:3@5 short:4@7,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,mixed,10,11,3,medium,3,1,,medium:3@5 short:4@7 long:5@9,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,mixed,12,12,4,short,4,1,,short:4@7 long:5@9 medium:3@11,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,mixed,14,13,5,long,5,1,,long:5@9 medium:3@11,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,mixed,16,18,3,medium,3,1,,medium:3@11 long:5@15,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,long_first,33,41,6,long,6,1,,long:6@30 short1:7@31 short2:8@32,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,long_first,35,46,7,short1,7,1,,short1:7@31 short2:8@32 long:6@34,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,long_first,37,47,8,short2,8,1,,short2:8@32 long:6@34,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,staggered,47,62,9,long,9,1,,long:9@45 short1:10@46,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,staggered,49,67,10,short1,10,1,,short1:10@46 long:9@48,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,staggered,52,68,9,long,9,1,,long:9@48 short2:11@51,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-2.log,rr,staggered,54,73,11,short2,11,1,,short2:11@51 long:9@53,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,mixed,4,1,3,medium,3,1,,medium:3@1 short:4@2 long:5@3,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,mixed,6,6,4,short,4,1,,short:4@2 long:5@3 medium:3@5,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,mixed,8,7,5,long,5,1,,long:5@3 medium:3@5 short:4@7,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,mixed,10,12,3,medium,3,1,,medium:3@5 short:4@7 long:5@9,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,mixed,12,13,4,short,4,1,,short:4@7 long:5@9 medium:3@11,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,mixed,14,14,5,long,5,1,,long:5@9 medium:3@11,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,mixed,16,19,3,medium,3,1,,medium:3@11 long:5@15,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,mixed,18,23,5,long,5,1,,long:5@15 medium:3@17,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,mixed,20,28,3,medium,3,1,,medium:3@17 long:5@19,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,long_first,37,53,6,long,6,1,,long:6@34 short1:7@35 short2:8@36,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,long_first,39,58,7,short1,7,1,,short1:7@35 short2:8@36 long:6@38,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,long_first,41,58,8,short2,8,1,,short2:8@36 long:6@38,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,staggered,53,77,9,long,9,1,,long:9@51 short1:10@52,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,staggered,55,82,10,short1,10,1,,short1:10@52 long:9@54,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,staggered,58,82,9,long,9,1,,long:9@54 short2:11@57,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-3.log,rr,staggered,60,85,11,short2,11,1,,short2:11@57 long:9@59,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,mixed,4,1,3,medium,3,1,,medium:3@1 short:4@2 long:5@3,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,mixed,6,4,4,short,4,1,,short:4@2 long:5@3 medium:3@5,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,mixed,8,5,5,long,5,1,,long:5@3 medium:3@5 short:4@7,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,mixed,10,21,3,medium,3,1,,medium:3@5 short:4@7 long:5@9,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,mixed,12,25,4,short,4,1,,short:4@7 long:5@9,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,long_first,19,43,6,long,6,1,,long:6@16 short1:7@17 short2:8@18,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,long_first,21,54,7,short1,7,1,,short1:7@17 short2:8@18,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,staggered,30,74,9,long,9,1,,long:9@27 short1:10@28 short2:11@29,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,staggered,32,92,10,short1,10,1,,short1:10@28 short2:11@29 long:9@31,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-1.log,fifo,staggered,34,93,11,short2,11,1,,short2:11@29 long:9@31,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,mixed,4,1,3,medium,3,1,,medium:3@1 short:4@2 long:5@3,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,mixed,6,3,4,short,4,1,,short:4@2 long:5@3 medium:3@5,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,mixed,8,4,5,long,5,1,,long:5@3 medium:3@5 short:4@7,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,mixed,10,21,3,medium,3,1,,medium:3@5 short:4@7 long:5@9,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,mixed,12,24,4,short,4,1,,short:4@7 long:5@9,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,long_first,19,35,6,long,6,1,,long:6@16 short1:7@17 short2:8@18,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,long_first,21,47,7,short1,7,1,,short1:7@17 short2:8@18,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,staggered,30,63,9,long,9,1,,long:9@27 short1:10@28 short2:11@29,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,staggered,32,74,10,short1,10,1,,short1:10@28 short2:11@29 long:9@31,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-2.log,fifo,staggered,34,75,11,short2,11,1,,short2:11@29 long:9@31,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,mixed,4,1,3,medium,3,1,,medium:3@1 short:4@2 long:5@3,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,mixed,6,5,4,short,4,1,,short:4@2 long:5@3 medium:3@5,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,mixed,8,7,5,long,5,1,,long:5@3 medium:3@5 short:4@7,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,mixed,10,24,3,medium,3,1,,medium:3@5 short:4@7 long:5@9,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,mixed,12,28,4,short,4,1,,short:4@7 long:5@9,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,long_first,19,42,6,long,6,1,,long:6@16 short1:7@17 short2:8@18,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,long_first,21,59,7,short1,7,1,,short1:7@17 short2:8@18,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,staggered,30,78,9,long,9,1,,long:9@27 short1:10@28 short2:11@29,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,staggered,32,94,10,short1,10,1,,short1:10@28 short2:11@29 long:9@31,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\fifo-3.log,fifo,staggered,34,95,11,short2,11,1,,short2:11@29 long:9@31,multiple_ready queue_head
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,mixed,4,1,3,medium,3,1,5,medium:3@1=5 short:4@2=5 long:5@3=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,mixed,6,5,3,medium,3,1,4,short:4@2=5 long:5@3=5 medium:3@5=4,multiple_ready historical_estimate
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,mixed,8,9,4,short,4,1,5,short:4@2=5 long:5@3=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,mixed,10,10,4,short,4,1,1,long:5@3=5 short:4@9=1,multiple_ready historical_estimate
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,long_first,19,30,6,long,6,1,5,long:6@16=5 short1:7@17=5 short2:8@18=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,long_first,21,41,7,short1,7,1,5,short1:7@17=5 short2:8@18=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,staggered,28,50,9,long,9,1,5,long:9@25=5 short1:10@26=5 short2:11@27=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,staggered,30,61,10,short1,10,1,5,short1:10@26=5 short2:11@27=5 long:9@29=11,multiple_ready historical_estimate tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-1.log,sjf,staggered,32,62,11,short2,11,1,5,short2:11@27=5 long:9@29=11,multiple_ready historical_estimate
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,mixed,4,1,3,medium,3,1,5,medium:3@1=5 short:4@2=5 long:5@3=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,mixed,6,6,4,short,4,1,5,short:4@2=5 long:5@3=5 medium:3@5=5,multiple_ready historical_estimate tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,mixed,8,7,4,short,4,1,1,long:5@3=5 medium:3@5=5 short:4@7=1,multiple_ready historical_estimate
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,mixed,10,8,5,long,5,1,5,long:5@3=5 medium:3@5=5,multiple_ready historical_estimate tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,mixed,12,24,3,medium,3,1,5,medium:3@5=5 long:5@11=16,multiple_ready historical_estimate
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,long_first,19,46,6,long,6,1,5,long:6@16=5 short1:7@17=5 short2:8@18=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,long_first,21,62,7,short1,7,1,5,short1:7@17=5 short2:8@18=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,staggered,28,72,9,long,9,1,5,long:9@25=5 short1:10@26=5 short2:11@27=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,staggered,30,84,10,short1,10,1,5,short1:10@26=5 short2:11@27=5 long:9@29=12,multiple_ready historical_estimate tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-2.log,sjf,staggered,32,85,11,short2,11,1,5,short2:11@27=5 long:9@29=12,multiple_ready historical_estimate
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,mixed,4,1,3,medium,3,1,5,medium:3@1=5 short:4@2=5 long:5@3=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,mixed,6,5,3,medium,3,1,4,short:4@2=5 long:5@3=5 medium:3@5=4,multiple_ready historical_estimate
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,mixed,8,9,4,short,4,1,5,short:4@2=5 long:5@3=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,mixed,10,10,4,short,4,1,1,long:5@3=5 short:4@9=1,multiple_ready historical_estimate
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,long_first,19,38,6,long,6,1,5,long:6@16=5 short1:7@17=5 short2:8@18=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,long_first,21,52,7,short1,7,1,5,short1:7@17=5 short2:8@18=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,staggered,28,62,9,long,9,1,5,long:9@25=5 short1:10@26=5 short2:11@27=5,multiple_ready initial_defaults tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,staggered,30,74,10,short1,10,1,5,short1:10@26=5 short2:11@27=5 long:9@29=12,multiple_ready historical_estimate tie_fifo
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\sjf-3.log,sjf,staggered,32,74,11,short2,11,1,5,short2:11@27=5 long:9@29=12,multiple_ready historical_estimate

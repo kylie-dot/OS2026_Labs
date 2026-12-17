@@ -1,0 +1,4 @@
+run,policy,case,observed,missing,note
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-pilot.log,rr,mixed,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-pilot.log,rr,long_first,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
+E:\大三上\OS\OS2026_Labs\report\schedbench-logs\rr-pilot.log,rr,staggered,multiple_ready queue_head,,work jobs only; controller and kernel threads are unobserved
