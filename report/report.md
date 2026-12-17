@@ -300,7 +300,7 @@ void schedule(void);
 
 ##### 1. 调度类结构体分析
 
-`struct sched_class` 中的 `name` 用于输出调度类名称，其余五个函数指针规定了框架能对调度类执行的操作。
+`struct sched_class` 把一种调度算法需要提供的五个操作放在一起。`name` 用于启动时输出调度类名称，五个函数指针则分别指向该算法的具体实现。
 
 | 函数指针 | 调用时机 | 调度类负责的工作 |
 | --- | --- | --- |
@@ -310,7 +310,9 @@ void schedule(void);
 | `dequeue(rq, proc)` | 框架选出普通进程后，切换上下文之前 | 摘下节点，清除所属队列并减少队列计数。 |
 | `proc_tick(rq, proc)` | 普通进程运行期间发生时钟中断时 | 按策略更新运行时间或剩余时间片，在需要时设置 `need_resched`。 |
 
-同一次 `sched_class_pick_next()` 调用，在 RR 下查看链表首项，在 Stride 下查看斜堆堆顶。通过函数指针把这两种实现放在同一个接口后，`schedule()` 只需要处理返回的进程指针。以后增加策略时，进程创建、等待、退出和上下文切换代码都可以继续使用。
+**为什么要把这五个操作组织成一组函数指针？** 入队、选取和出队必须使用同一套队列规则。假如 `wakeup_proc()` 直接调用 `RR_enqueue()`，而我们只把 `schedule()` 中的选取函数换成 `stride_pick_next()`，刚唤醒的进程就会被放进链表，选取时却要去斜堆里找。即使有进程就绪，调度器也可能选不到它。
+
+使用函数指针后，框架通过同一个 `sched_class` 访问 `enqueue`、`pick_next` 和 `dequeue`。初始化时选定调度类，这三个操作以及队列初始化、时钟处理就都有了对应的实现，各调用处也无需分别判断当前使用哪种算法。
 
 ##### 2. 运行队列结构体分析
 
@@ -323,19 +325,28 @@ void schedule(void);
 | 运行中的普通进程 | 仍在全局链表中 | 仍在全局链表中，已从运行队列摘下 |
 | 队列状态 | 调度时临时查找候选者 | `proc_num` 记录等待进程数，`max_time_slice` 给出时间片上限 |
 
-RR 从队首取出下一个进程，把刚用完时间片的进程放到队尾。双向链表能在常数时间内完成这两步。Stride 每次都要找累计值最小的进程，如果用无序链表就要逐项比较。斜堆把最小项放到堆顶，插入和删除堆顶时通过合并子堆维护顺序。运行队列因此同时保留链表头和斜堆根指针，具体使用哪一种取决于当前调度类。小组实现的简化 CFS 复用链表，并用 `min_vruntime` 记录虚拟运行时间基准。
+**运行队列同时支持链表和斜堆，是因为两种算法对“下一个进程”的定义不同。** 假设 P2 已在等待，P1 刚用完时间片，重新入队时 P1 的 `lab6_stride` 小于 P2。两种算法会作出不同的选择。
+
+- **RR 按入队顺序选 P2。** `rq->run_list` 是双向循环链表的表头。P1 通过自己的 `run_link` 插到队尾，P2 仍在队首。尾插、查看队首和摘下队首都只需要常数时间。
+- **Stride 按累计值选 P1。** 如果沿用 RR 的链表顺序，就要遍历队列才能找到最小值。Stride 用 `rq->lab6_run_pool` 指向斜堆根节点，进程通过 PCB 中的同名节点加入斜堆。入队和出队时维护堆序，选取时直接读取堆顶。
+
+两种结构共用 `proc_num` 和 `max_time_slice`。一次启动只选用一个调度类，因此同一个就绪进程无须同时挂在链表和斜堆上。
 
 ##### 3. 调度器框架函数分析
 
+**框架负责判断进程何时可以参与调度、何时需要切换，调度类负责组织就绪进程并决定选谁。** 对照两个实验的 `sched.c`，可以看到这两部分工作是怎样分开的。
+
 | 函数 | Lab5 的行为 | Lab6 的变化 |
 | --- | --- | --- |
-| `sched_init()` | 没有单独的调度类初始化过程 | 绑定调度类，准备全局队列，再调用所选调度类的 `init()`。 |
-| `wakeup_proc()` | 将进程恢复为 `PROC_RUNNABLE`，清除等待状态 | 对刚转为可运行且不等于 `current` 的进程，还要调用入队接口。重复唤醒已就绪的进程时发出警告。 |
-| `schedule()` | 从全局链表中找下一个可运行进程 | 先处理原进程，再通过调度类选择并移出下一进程，最后决定是否切换。 |
+| `sched_init()` | 没有该函数，调度时直接使用进程管理模块维护的 `proc_list`。 | 选定调度类，设置全局队列和最大时间片，再调用 `sched_class->init(rq)`。链表或斜堆如何初始化由所选算法决定。 |
+| `wakeup_proc()` | 把进程置为 `PROC_RUNNABLE` 并清除 `wait_state`，下次遍历全局链表就能找到它。 | 刚转为可运行的非当前进程还要通过 `sched_class_enqueue()` 入队。框架检查进程状态以避免重复入队，插入位置由 `enqueue()` 决定。 |
+| `schedule()` | 从当前位置沿 `proc_list` 向后查找，选取遇到的第一个可运行进程。 | 仍可运行的普通进程重新入队，由 `pick_next()` 选出下一进程，再由 `dequeue()` 将其移出。队列为空时选 `idleproc`，是否调用 `proc_run()` 由框架判断。 |
 
-以父进程等待子进程为例，`do_wait()` 将父进程的状态改为 `PROC_SLEEPING`，设置 `WT_CHILD` 后调用 `schedule()`。父进程不再入队。等子进程在 `do_exit()` 中记录好退出码，再调用 `wakeup_proc()`，父进程才重新进入候选队列。此时父进程已经就绪，具体何时继续执行由调度类决定。
+以父进程等待子进程为例，`do_wait()` 把父进程置为 `PROC_SLEEPING`，这时 `schedule()` 会跳过它的入队操作。子进程退出时，`wakeup_proc()` 把父进程恢复为 `PROC_RUNNABLE`。如果只沿用 Lab5 的唤醒代码，父进程虽然已经就绪，却不会出现在 Lab6 的运行队列里。补上统一的入队调用后，RR 会把它放到队尾，Stride 会把它插入斜堆，父子进程的等待和退出代码都可以保持原样。
 
 ##### 4. 调度类初始化流程
+
+内核从 `entry.S` 的 `kern_entry` 开始执行，启用 Sv39 分页，设置启动栈，再跳转到 `kern_init()`。从这里到第一次调度的调用顺序如下。
 
 ```text
 kern_init()
@@ -349,26 +360,36 @@ kern_init()
   └─ clock_init() → intr_enable() → cpu_idle() → schedule()
 ```
 
-`default_sched_class` 在 `default_sched.c` 中定义，五个函数指针分别指向 RR 的实现。`sched_init()` 必须先于 `proc_init()` 执行，因为后者创建 `initproc` 时就会通过 `do_fork()` 调用 `wakeup_proc()`，这也是第一次往运行队列中插入进程。启动时 `idleproc->need_resched` 已置位，进入 `cpu_idle()` 后便可以选中 `initproc`。
+**默认使用 RR 的决定发生在 `sched_init()` 中。** `default_sched.c` 定义了结构体变量 `default_sched_class`，其中 `.init` 指向 `RR_init`，`.enqueue` 指向 `RR_enqueue`，其余三个成员也分别指向 RR 的实现。`default_sched.h` 通过 `extern` 声明这个变量，`sched.c` 引入该头文件后，就可以用 `sched_class = &default_sched_class;` 取得整组函数指针。接下来的 `sched_class->init(rq)` 实际调用 `RR_init(rq)`，把链表头初始化为自环，并将 `proc_num` 清零。
+
+`sched_init()` 必须在 `proc_init()` 之前完成。创建 `initproc` 时，`kernel_thread()` 会经 `do_fork()` 调用 `wakeup_proc()`，此时就要用到 `RR_enqueue()` 和已经初始化的链表。随后 `cpu_idle()` 检查到 `idleproc->need_resched` 为 1，第一次调用 `schedule()`，从队列中选出 `initproc`。
 
 ##### 5. 进程调度流程及 need_resched 的作用
 
-下图以用户进程运行期间发生的时钟中断为主线，同时给出进程创建、阻塞和退出进入调度框架的位置。
+**`need_resched` 用来记录当前进程是否有待处理的调度请求。** 时钟中断到来时，调度类可以先提出请求，等内核准备返回用户态时再处理。进程因等待而阻塞或已经退出时，则必须立即让出 CPU，直接调用 `schedule()`。
 
 ```mermaid
 flowchart TD
     W["新建进程或等待条件满足"] --> U["wakeup_proc 恢复可运行状态"]
     U --> V["新就绪的非当前普通进程调用 enqueue"]
     V --> Q["在运行队列中等待选择"]
-    T["用户态发生时钟中断"] --> H["__alltraps → trap → interrupt_handler"]
+    T["时钟中断"] --> H["__alltraps → trap → trap_dispatch → interrupt_handler"]
     H --> K["设置下一次时钟事件，ticks 加一"]
-    K --> P["sched_class_proc_tick → 当前调度类的 proc_tick"]
-    P --> R{"返回用户态前 need_resched 是否置位？"}
-    Y["do_yield 设置 need_resched"] --> R
+    K --> P{"sched_class_proc_tick 中当前进程是 idleproc 吗？"}
+    P -->|否| PT["调用 proc_tick，RR 和 Stride 在时间片耗尽时置位 need_resched"]
+    P -->|是| IT["直接置位 idleproc 的 need_resched"]
+    PT --> RT{"本次中断来自用户态？"}
+    RT -->|否| KR["返回被中断的内核代码，保留调度请求"]
+    RT -->|是| EX{"当前进程有退出标志？"}
+    Y["用户进程调用 yield，do_yield 置位 need_resched"] --> EX
+    EX -->|是| D["do_exit 将进程置为僵尸状态"]
+    EX -->|否| R{"need_resched 是否置位？"}
     R -->|否| B["恢复原进程的用户现场"]
     R -->|是| S["schedule 保存并关闭中断，清除调度请求"]
-    D["do_wait 阻塞或 do_exit 退出"] --> S
-    I["cpu_idle 发现调度请求"] --> S
+    D --> S
+    WT["do_wait 等待子进程，将当前进程置为睡眠状态"] --> S
+    IT --> I["返回 cpu_idle 后检查到调度请求"]
+    I --> S
     S --> A{"当前进程仍可运行且不是 idle？"}
     A -->|是| E["enqueue 将当前进程重新入队"]
     A -->|否| N["pick_next 选择下一进程"]
@@ -385,15 +406,28 @@ flowchart TD
     L --> O["从目标进程保存的上下文或首次入口继续执行"]
 ```
 
-`need_resched` 记录的是一次尚未处理的调度请求。假设 P1 还剩 1 tick，P2 已在 RR 队列中等待。时钟中断使 P1 的时间片降到 0，`RR_proc_tick()` 将标志置位。到这里 CPU 仍在执行 P1 的内核代码。`trap()` 确认本次中断来自用户态、进程也没有退出请求后，才调用 `schedule()`。
+假设 P1 正在用户态运行，时间片还剩 1 tick，P2 已在 RR 队列中等待。时钟中断使 P1 的时间片降到 0，`RR_proc_tick()` 把 `P1->need_resched` 置为 1。此时 `current` 仍是 P1。`trap()` 在返回用户态前检查到这个标志，调用 `schedule()`。后者先关中断并清零标志，表示已经开始处理这次请求。
 
-P1 入队后顺序为 P2、P1。选中并摘下 P2 后，队列中只剩 P1。`proc_run()` 更新 `current` 和 `satp`，刷新 TLB，再由 `switch_to()` 保存 P1 的内核上下文并恢复 P2 的上下文。等 P1 下次获选，它会从自己上一次切换出去的位置继续执行，最终经 `__trapret` 和 `sret` 返回用户态。
+`RR_enqueue()` 把 P1 放到 P2 后面，`RR_pick_next()` 返回队首的 P2，`RR_dequeue()` 再将 P2 摘下。由于 P2 和当前进程不同，`proc_run()` 更新 `current` 和 `satp`，刷新 TLB，再由 `switch_to()` 保存 P1 的内核上下文并恢复 P2 的上下文。等 P1 下次获选，它会从上次切换出去的位置继续执行，恢复中断状态，最终经 `__trapret` 和 `sret` 返回用户态。
+
+如果当时没有 P2，P1 仍会重新入队、获选并出队。这次调度请求同样得到了处理，只是 `next == current`，可以省去上下文切换。
 
 ##### 6. 调度算法切换机制
 
-以从 RR 切换到 Stride 为例，`default_sched_stride.c` 实现五个回调并定义 `stride_sched_class`，`default_sched.h` 给出外部声明。Makefile 已经收集 `kern/schedule/` 目录中的源文件。将 `sched_init()` 中的赋值改为 `sched_class = &stride_sched_class;`，重新编译并启动，就能从串口看到 `sched class: stride_scheduler`。
+**当前框架便于切换算法，因为只有 `sched_init()` 需要指定使用哪个调度类。** 选定之后，进程唤醒、时钟中断和重新调度都通过同一个 `sched_class` 调用对应的函数。以已经实现的 RR 和 Stride 为例，只需在 `kern/schedule/sched.c` 中改一行，重新编译并启动内核。
 
-这次切换在启动时生效，新队列由 `stride_init()` 初始化。如果要添加一种需要额外记账信息的算法，还要给 PCB 或运行队列增加相应的字段，并明确新建进程和唤醒进程的初值。简化 CFS 中的 `vruntime` 和 `min_vruntime` 就是这样的例子。
+```diff
+-    sched_class = &default_sched_class;
++    sched_class = &stride_sched_class;
+```
+
+以 `schedule()` 中的 `sched_class_pick_next()` 为例，它内部执行的是 `return sched_class->pick_next(rq);`。切换前，`RR_pick_next()` 返回链表队首的进程。切换后，`stride_pick_next()` 选中斜堆中累计值最小的进程，更新其累计值后返回。两个函数都返回进程指针，队列为空时都返回 `NULL`，因此 `schedule()` 可以沿用原来的出队、空队列处理和上下文切换逻辑。时钟中断也仍然只需调用 `sched_class_proc_tick(current)`。
+
+**添加新算法时，主要工作在于实现这组接口并准备算法需要的数据。** 以本次接入 Stride 为例，具体分为三步。
+
+1. **准备调度数据。** 如果算法需要额外的进程或队列状态，就要在 `proc.h` 或 `sched.h` 中补充字段。Lab6 已提供斜堆节点、`lab6_stride`、`lab6_priority` 和斜堆根指针，我们在 `alloc_proc()` 中初始化进程字段，在 `stride_init()` 中把堆根置空。
+2. **实现调度类。** 在 `default_sched_stride.c` 中实现比较函数 `proc_stride_comp_f()` 和五个调度回调，用这些回调定义 `stride_sched_class`。`default_sched.h` 已提供相应的 `extern` 声明，Makefile 也已包含 `kern/schedule/` 目录下的源文件，这两处都可以直接沿用。
+3. **选用新调度类。** 按上面的方式修改 `sched_init()`。重新启动时，`stride_init()` 会在第一个普通进程入队前建好空队列，因此无须把 RR 链表中已有的进程逐个转移到斜堆。串口输出 `sched class: stride_scheduler` 后，再用 `priority` 观察各进程的计算次数如何随优先级变化。
 
 
 ### 功能模块二　RR 时间片轮转
