@@ -84,7 +84,7 @@ void forkrets(struct trapframe *tf);
 void switch_to(struct context *from, struct context *to);
 static int init_main(void *arg);
 
-//lab6 function1-1 YOUR CODE update alloc_proc 
+//lab6 function1-1 2413497 update alloc_proc
 //lab4 2413497
 
 //lab5 function2 2413497 update alloc_proc
@@ -104,6 +104,11 @@ alloc_proc(void)
     proc->pgdir = boot_pgdir_pa;
     list_init(&proc->list_link);
     list_init(&proc->hash_link);
+
+    proc->rq = NULL;
+    list_init(&proc->run_link);
+    skew_heap_init(&proc->lab6_run_pool);
+    proc->lab6_priority = 1;
     return proc;
 }
 

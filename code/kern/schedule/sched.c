@@ -86,6 +86,7 @@ void wakeup_proc(struct proc_struct *proc)
 
 //lab4 请补充你在lab4中的代码
 //lab4 2413497
+//lab6 2413497
 void
 schedule(void)
 {
@@ -93,22 +94,20 @@ schedule(void)
     local_intr_save(intr_flag);
     current->need_resched = 0;
 
-    list_entry_t *start = (current == idleproc) ? &proc_list : &current->list_link;
-    list_entry_t *le = start;
-    struct proc_struct *next = idleproc;
-    do
+    if (current->state == PROC_RUNNABLE)
     {
-        le = list_next(le);
-        if (le != &proc_list)
-        {
-            struct proc_struct *proc = le2proc(le, list_link);
-            if (proc->state == PROC_RUNNABLE)
-            {
-                next = proc;
-                break;
-            }
-        }
-    } while (le != start);
+        sched_class_enqueue(current);
+    }
+
+    struct proc_struct *next = sched_class_pick_next();
+    if (next != NULL)
+    {
+        sched_class_dequeue(next);
+    }
+    else
+    {
+        next = idleproc;
+    }
 
     next->runs++;
     if (next != current)

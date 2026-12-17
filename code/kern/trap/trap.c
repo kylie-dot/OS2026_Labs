@@ -95,7 +95,7 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab6 function1-2 YOUR CODE update interrupt_handler
+//lab6 function1-2 2413497 update interrupt_handler
 static void interrupt_handler(struct trapframe *tf)
 {
     uintptr_t cause = tf->cause & ~((uintptr_t)1 << (REGBYTES * 8 - 1));
@@ -105,11 +105,7 @@ static void interrupt_handler(struct trapframe *tf)
         ticks++;
         if (current != NULL)
         {
-            current->need_resched = 1;
-        }
-        if (ticks % TICK_NUM == 0)
-        {
-            print_ticks();
+            sched_class_proc_tick(current);
         }
     }
 }
