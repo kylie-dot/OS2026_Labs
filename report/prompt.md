@@ -1,5 +1,170 @@
 # Lab6 提示词汇总
 
+## 功能模块一　调度器框架准备与代码更新
+
+**负责人**　2413497-姚嘉乐
+
+### 一、Spec（设计依据）
+
+| 修改位置 | 调用条件 | 完成后应满足的条件 |
+| --- | --- | --- |
+| `alloc_proc()` | PCB 已分配，尚未对其他进程可见 | 队列指针为空，链表节点自环，斜堆节点独立，默认权重为 1。首次入队由唤醒路径完成。 |
+| `interrupt_handler()` | 收到 S 态时钟中断 | 续订时钟事件，更新一次 `ticks`。存在当前进程时向调度框架传递一次节拍。 |
+| `schedule()` | 当前进程主动让出、阻塞、退出，或返回用户态前需要重调度 | 在本地关中断期间完成队列操作。选中进程出队后才能运行，空队列选 idle，只有进程改变时才切换上下文。 |
+
+### 二、最终提示词
+
+下面三份提示词按实际使用顺序列出。前两份对应指导书的两个编程任务，第三份用于把迁移过来的 `schedule()` 接入运行队列。
+
+#### 任务一　更新进程控制块初始化
+
+```text
+[PROMPT]
+
+请完成 RISC-V uCore Lab6 功能模块一的任务一：更新进程控制块初始化。
+
+在 code/kern/process/proc.c 中找到以下实验标记：
+
+//lab6 function1-1 YOUR CODE update alloc_proc
+
+将 YOUR CODE 替换为学号 2413497，并在已有 alloc_proc() 函数的基础上补充 Lab6 新增调度字段的初始化逻辑。
+
+遵循最小改动原则，保留前序实验的初始化代码和实验标记，仅修改该函数及对应标记，不修改其他文件和函数。
+
+[RELY]
+
+可以使用以下已有的数据结构和接口：
+
+- kern/process/proc.h 中的 struct proc_struct。
+- kern/schedule/sched.h 中的 struct run_queue 和 struct sched_class。
+- libs/list.h 中的 list_init()。
+- libs/skew_heap.h 中的 skew_heap_init()。
+- alloc_proc() 中已有的 kmalloc() 和 memset()。
+
+当前项目已实现 RR、Stride、FIFO、SJF 和简化 CFS 调度算法，可以参考 kern/schedule/ 下对应的实现。
+
+[GUARANTEE]
+
+更新以下函数：
+
+static struct proc_struct *alloc_proc(void);
+
+保证新创建的进程具有确定、合法的初始调度状态，能够兼容现有调度算法，同时保持原有 PCB 初始化逻辑、函数签名及返回值语义不变。
+
+[SPECIFICATION]
+
+1. rq 初始化为 NULL，表示进程尚未加入任何运行队列。
+2. run_link 使用 list_init() 初始化为独立的双向循环链表节点。
+3. time_slice 初始化为 0，在首次入队时由具体调度算法分配时间片。
+4. lab6_run_pool 使用 skew_heap_init() 初始化，保证斜堆节点的父子指针均为空。
+5. lab6_stride 初始化为 0，表示尚未累计调度步长。
+6. lab6_priority 初始化为 1，提供合法的默认优先级，避免计算步长时出现除零问题。
+7. vruntime 初始化为 0，表示尚未累计 CFS 虚拟运行时间。
+8. sjf_last_burst_ticks 初始化为 0，表示尚无历史 CPU 执行时间记录。
+
+新增初始化逻辑应位于原有 memset() 之后、函数成功返回之前。对于初始值为零的标量字段，可以复用已有的 memset() 清零结果。不得提前将进程加入运行队列，不得修改全局调度状态。
+```
+
+#### 任务二　更新时钟中断处理
+
+```text
+[PROMPT]
+
+请完成 RISC-V uCore Lab6 功能模块一的任务二：更新时钟中断处理。
+
+在 code/kern/trap/trap.c 中找到以下实验标记：
+
+//lab6 function1-2 YOUR CODE update interrupt_handler
+
+将 YOUR CODE 替换为学号 2413497，并在已有 interrupt_handler() 函数的基础上更新时钟中断处理逻辑，使时钟节拍能够正确传递给统一调度框架。
+
+遵循最小改动原则，仅修改该函数及对应实验标记，保留其他中断处理逻辑，不修改其他文件和函数。
+
+[RELY]
+
+可以使用以下已有的数据结构和接口：
+
+- kern/trap/trap.h 中的 struct trapframe。
+- libs/riscv.h 中的 IRQ_S_TIMER 和 REGBYTES。
+- kern/driver/clock.h 中的 clock_set_next_event() 和 ticks。
+- kern/process/proc.h 中的 current 和 struct proc_struct。
+- kern/schedule/sched.h 中的 sched_class_proc_tick()。
+
+当前调度框架已经实现 sched_class_proc_tick()，负责将时钟节拍分派给具体调度类，并处理空闲进程的特殊情况。
+
+[GUARANTEE]
+
+更新以下函数：
+
+static void interrupt_handler(struct trapframe *tf);
+
+保证时钟中断能够持续触发，正确维护系统时钟计数，并通过统一调度接口驱动当前调度算法的时间片管理及重新调度机制。
+
+[SPECIFICATION]
+
+1. 保留原有中断原因提取方式及 IRQ_S_TIMER 分支判断逻辑。
+2. 每次发生时钟中断时，调用 clock_set_next_event() 设置下一次时钟事件，并将 ticks 递增一次。
+3. 当 current != NULL 时，调用 sched_class_proc_tick(current)，将时钟节拍交给当前调度类处理。
+4. 移除原有直接设置 current->need_resched = 1 的逻辑，由调度框架决定是否需要重新调度。
+5. 保证时钟中断能够持续运行，避免原有 print_ticks() 在 DEBUG_GRADE 模式下触发 panic()，导致 Lab6 测试提前终止。保留 print_ticks() 函数本身。
+6. 不在中断处理函数中直接修改时间片、实现具体调度算法或调用 schedule()，由现有 trap() 返回路径处理重新调度请求。
+```
+
+#### 调度框架适配　更新 schedule()
+
+```text
+[PROMPT]
+
+请完成 RISC-V uCore Lab6 调度框架中 schedule() 函数的适配。
+
+当前 code/kern/schedule/sched.c 中的 schedule() 仍为前序实验迁移的实现，通过遍历全局进程链表 proc_list 选择下一个可运行进程。
+
+请将其更新为基于 Lab6 统一调度类接口的实现，使其能够支持不同调度算法的切换。
+
+遵循最小改动原则，仅修改 schedule() 函数，保留原有实验标记，并添加 //lab6 2413497 标记，不修改其他文件和函数。
+
+[RELY]
+
+可以使用以下已有的数据结构和接口：
+
+- kern/process/proc.h 中的 struct proc_struct、current、idleproc 和 PROC_RUNNABLE。
+- kern/schedule/sched.h 中的 struct sched_class 和 struct run_queue。
+- kern/schedule/sched.c 中已有的调度类封装接口：
+  - sched_class_enqueue(proc)
+  - sched_class_dequeue(proc)
+  - sched_class_pick_next()
+- kern/process/proc.c 中的 proc_run()。
+
+当前 sched_class_enqueue() 已经包含对 idleproc 的过滤逻辑，具体调度算法负责维护运行队列、进程数量、时间片及调度相关状态。
+
+[GUARANTEE]
+
+更新以下函数：
+
+void schedule(void);
+
+保证调度过程通过统一调度类接口完成进程的入队、选择和出队，正确处理当前进程状态、空运行队列及上下文切换，同时保持调度框架与具体调度算法解耦。
+
+[SPECIFICATION]
+
+1. 使用 local_intr_save() 保存并关闭本地中断，保护整个调度过程。
+2. 将 current->need_resched 清零，表示本次调度请求已得到处理。
+3. 如果当前进程处于 PROC_RUNNABLE 状态，调用 sched_class_enqueue(current) 将其重新加入运行队列。阻塞和退出的进程不得重新入队。
+4. 调用 sched_class_pick_next() 选择下一个可运行进程，不再遍历 proc_list。
+5. 如果成功选中进程，调用 sched_class_dequeue(next) 将其从运行队列中移除，即使选中的进程仍为 current 也需要执行出队操作。
+6. 如果运行队列为空，即选择结果为 NULL，则选择 idleproc 作为下一个运行进程。
+7. 将选中进程的 runs 字段递增一次。
+8. 仅当 next != current 时调用 proc_run(next) 执行进程切换。
+9. 调度结束后使用 local_intr_restore() 恢复原有中断状态。
+10. 不直接操作运行队列内部数据结构，不自行修改时间片、优先级或其他调度算法专属字段，不在 schedule() 中实现任何具体调度策略。
+```
+
+### 三、实现迭代过程
+
+1. 对照 `RR_enqueue()` 的断言，确认清零后的 `run_link` 还需要用 `list_init()` 建立自环。对照 Stride 和 CFS 的权重计算，将新进程的默认优先级设为 1。
+2. 对照 `priority.c` 的运行时长和 `print_ticks()` 的评分分支，移除中断路径中每 100 tick 调用它的逻辑，保留函数定义。
+3. 前两项任务完成后，发现唤醒路径已经把进程放入运行队列，旧版 `schedule()` 却直接遍历 `proc_list`。因此第三次提示词补上选取与出队的先后关系，并明确重新选中当前进程时也要出队。
+
 <a id="rr-spec"></a>
 
 ## 功能模块二及 Challenge 1　RR、FIFO、非抢占式 SJF 和对照实验
