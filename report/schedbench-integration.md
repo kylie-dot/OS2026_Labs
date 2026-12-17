@@ -1,74 +1,36 @@
 # Lab 6 调度对照实验接入说明（2411333）
 
-本次新增 `code/user/schedbench.c`、`code/kern/schedule/sched_bench.{c,h}`、`code/tools/analyze_schedbench.py` 和本文。当前分支仍有 Lab 2–5 迁移占位；以下是供公共框架维护者落地的改动，不代表已接入或已运行。正常构建必须保持原有策略、用户程序选择和官方评分入口。
+对照实验在基线 `44c627d` 上接入本地联调分支 `lab6-wzy-schedbench`。内核采集和策略选择在显式传入 `SCHED_BENCH_POLICY` 时启用。以下步骤用于 WSL 实测和留存证据。
 
-## 1. 公共框架最小接入
+## 1. 框架接入位置
 
-### `default_sched.h`、`Makefile` 和 `sched_init()`
-
-在 `default_sched.h` 增加：
-
-```c
-extern struct sched_class fifo_sched_class;
-extern struct sched_class sjf_sched_class;
-```
-
-`code/Makefile` 已自动收集 `user/` 和 `kern/schedule/`。以下分支放在 `KCFLAGS` 定义后、`$(call add_files_cc,...,kernel,...)` 前，只对内核生效。`build-%` 的递归 `make` 会继承命令行的 `SCHED_BENCH_POLICY`，不要覆盖传给 `build-%` 的 `DEFS`（它包含 `TEST/TESTSTART/TESTSIZE`）。
-
-```make
-ifneq ($(origin SCHED_BENCH_POLICY),undefined)
-ifeq ($(SCHED_BENCH_POLICY),rr)
-KCFLAGS += -DLAB6_SCHED_BENCH -DLAB6_SCHED_BENCH_RR
-else ifeq ($(SCHED_BENCH_POLICY),fifo)
-KCFLAGS += -DLAB6_SCHED_BENCH -DLAB6_SCHED_BENCH_FIFO
-else ifeq ($(SCHED_BENCH_POLICY),sjf)
-KCFLAGS += -DLAB6_SCHED_BENCH -DLAB6_SCHED_BENCH_SJF
-else
-$(error SCHED_BENCH_POLICY must be rr, fifo, or sjf)
-endif
-endif
-```
-
-在 `sched.c` 包含 `<sched_bench.h>`。在 `sched_init()` 确定 `sched_class` 的位置按下面选择；普通构建的 `else` 使用维护者合入后的原本选择。调用 `sched_bench_init(sched_class->name)`，确保在首次入队和计时调度开始之前完成；保留已有 `rq`、时间片及调度类初始化和 `sched class` 输出。
-
-```c
-#if defined(LAB6_SCHED_BENCH_RR)
-    sched_class = &default_sched_class;
-#elif defined(LAB6_SCHED_BENCH_FIFO)
-    sched_class = &fifo_sched_class;
-#elif defined(LAB6_SCHED_BENCH_SJF)
-    sched_class = &sjf_sched_class;
-#else
-    sched_class = &default_sched_class; /* 保留普通构建原本的选择 */
-#endif
-    sched_bench_init(sched_class->name);
-```
-
-### 函数接口及调用顺序
-
-```c
-void sched_bench_init(const char *policy);
-void sched_bench_ready(const struct proc_struct *proc);
-void sched_bench_run(const struct proc_struct *proc);
-void sched_bench_done(const struct proc_struct *proc);
-void sched_bench_dump(void);
-```
-
-| 文件 / 函数 | 插入位置 |
+| 文件 / 函数 | 接入行为 |
 | --- | --- |
-| `sched.c` / `sched_class_enqueue(proc)` | 在现有 `proc != idleproc` 分支内，紧跟 `sched_class->enqueue(rq, proc)` 调用 `sched_bench_ready(proc)`。首次就绪和后续唤醒、重新入队统一走此处。 |
-| `sched.c` / `sched_class_dequeue(proc)` | 在选中进程出队后紧跟 `sched_bench_run(proc)`。不要移到 `proc_run()` 或 `next != current` 分支内。若迁移后的框架还有非选中移除路径，不在这些路径记录 `RUN`。 |
-| `sched.c` / `schedule()` | 进入已有的关中断区后，且进入入队、选取和切换前，若 `current != NULL && current->state == PROC_ZOMBIE`，调用 `sched_bench_done(current)`。此时即使 `mm` 已释放，PCB 和 PID 仍有效。仍可运行的 `current` 入队，然后 `pick_next`，再对非空候选 `dequeue`，最后才切换 `current`。 |
-| `proc.c` / `alloc_proc()` | 追加 `proc->sjf_last_burst_ticks = 0;`，或确认恢复的 `alloc_proc()` 已对完整 `struct proc_struct` 清零。当前文件只有该函数的实验占位。 |
-| `proc.c` / `init_main()` | 包含 `<sched_bench.h>`；在首个用户程序及其所有工作子进程均退出、回收之后，在现有内存/页数检查前的可安全打印位置调用 `sched_bench_dump()`。保留原有检查。专用镜像用 `KERNEL_EXECVE(schedbench)`（或确认现有 `KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE)` 实际启动 `schedbench`），不要同时启动其他用户负载。 |
+| `code/Makefile` | `SCHED_BENCH_POLICY` 接受 `rr`、`fifo` 或 `sjf`，为内核选择测试宏。测试目标 `run-nox-schedbench` 复用普通 `make qemu` 的 RISC-V `virt` 和 loader 参数。 |
+| `default_sched.h` / `sched_init()` | 声明 FIFO 和 SJF 调度类，按测试参数选择策略，用实际调度类名初始化采样。普通构建默认仍用 RR。 |
+| `sched_class_enqueue()` / `sched_class_dequeue()` | 分别在成功入队和选中出队后记录 `READY`、`RUN`。重复选中当前进程也会记录 `RUN`，闭合就绪区间。 |
+| `schedule()` | 在现有关中断区间内，切换之前为退出的当前进程记录 `DONE`。 |
+| `alloc_proc()` | 已有的整块 PCB 清零会将 `sjf_last_burst_ticks` 初始化为 0。 |
+| `user_main()` / `init_main()` | 测试镜像启动 `schedbench`，在所有用户进程回收后集中输出事件，随后继续做原有内存检查。 |
 
-事件钩子沿用框架原有的单核中断保护。初始化、事件和输出接口关闭宏后为空操作，不分配事件缓冲。开启时只追加，容量是 4096 条；第 4097 条触发 `overflow=1`，不覆盖已有数据。结束打印前先停止采样。采集只在**专用镜像**有效：首次入队时识别子进程与父进程都有 `mm` 的进程，锁定首个匹配的父 PID，随后按工作 PID 跟踪直到结束。不要在通用镜像使用此过滤规则；控制进程和内核线程不进入工作事件流。PID 记录在整轮实验内不回收，复用已结束 PID、重复结束或未完成跟踪都会使该轮无效。
-
-迁移时另需确认：`do_fork()` 首次唤醒前已设置子进程的 `pid`、`parent` 和 `mm`；`do_wait()` 通过 `waitpid(pid, &status)` 返回完整的 `int exit_code`，不做 POSIX 式编码或截断；时钟中断继续递增 `ticks` 并调用原有策略 tick 路径。专用镜像请避免周期性调试打印（尤其是中断中的打印）插进 `SB_` 行；普通构建、评分输出和计时逻辑保持不变。
+事件钩子沿用框架已有的单核关中断保护。关闭测试宏时采样接口为空操作。测试镜像只跟踪 `schedbench` 创建的用户态工作进程。首次就绪由父子进程的 `mm` 识别，退出时用已记录的 PID 关联。事件缓冲区容量为 4096 条，超过容量会设置溢出标记，分析器会拒绝该日志。
 
 ## 2. 校准和运行
 
 工作量集中在 `schedbench.c`：短、中、长各为每段 200 万、800 万、3200 万次计算；`staggered` 两个短任务计划在 30、80 ms 发起创建。先校准再采集：检查 RR 中 `long_first/long` 至少两次获选（配合长任务跨过 5 tick 检查），确认短、中、长的运行量在 tick 粒度可分辨、长任务退出时间可接受，且若要观察竞争，应在证据表看到多个工作进程同时就绪。`sys_gettime()` 在 `kern/syscall/syscall.c` 中返回 `ticks * 10`；此处用的是内核时钟口径，而不是宿主墙钟。如果调整工作量或到达计划，保留原记录，之后用相同的新参数重跑全部三种策略。
+
+先在 WSL 的 `code/` 目录跑一轮 RR 试测。
+
+```bash
+mkdir -p ../report/schedbench-logs
+set -o pipefail
+make clean && make SCHED_BENCH_POLICY=rr run-nox-schedbench \
+    2>&1 | tee ../report/schedbench-logs/rr-pilot.log
+python3 tools/analyze_schedbench.py --output-dir /tmp/lab6-rr-pilot \
+    ../report/schedbench-logs/rr-pilot.log
+```
+
+确认启动日志为 `RR_scheduler`，等待 `SB_TRACE_END` 和 `init check memory pass.` 后按 `Ctrl-a` 再按 `x` 退出 QEMU。用分析器核对 9 个任务和 `long_first/long` 的获选次数。通过校准后再运行下方正式采集。
 
 在 WSL 的 `code/` 下运行（先确认没有在环境中导出 `SCHED_BENCH_POLICY`）：
 
@@ -88,7 +50,7 @@ for policy in rr fifo sjf; do
 done
 ```
 
-每轮启动确认 `sched class` 分别为 `RR_scheduler`、`FIFO_scheduler` 或 `SJF_scheduler`。等 `SB_TRACE_END` 和框架正常检查输出后再退出可能仍留在 idle 的 QEMU（`-nographic` 默认 `Ctrl-a x`），每个文件只保留一次冷启动。基础评分检查 RR、Stride；不要把基准 CSV 当成官方评分。当前 `qemu` 目标使用 RISC-V `virt`/loader，而 `run-nox-%` 的模板使用 `QEMUOPTS` 中的磁盘参数。若合入后后者不能启动，维护者可仅对专用策略在 `run-nox-%` 的配方使用 `$(V)$(QEMU) -machine virt -nographic -bios default -device loader,file=$(UCOREIMG),addr=0x80200000`，保留 `build-%` 和普通构建的评分入口。不改 Makefile 时，可改用 `make SCHED_BENCH_POLICY=<策略> build-schedbench`，然后手工用相同的 `virt` 命令启动 `bin/ucore.img`，并保留串口日志。记录代码提交、内核/工具链与 QEMU 版本、启动参数和 `MAX_TIME_SLICE`。正式实验使用九轮真实串口日志。
+每轮开始时确认活动策略分别为 `RR_scheduler`、`FIFO_scheduler` 或 `SJF_scheduler`。待事件输出和内存检查结束后再退出 QEMU，每个文件保留一次冷启动。记录代码提交、工具链与 QEMU 版本、启动参数和 `MAX_TIME_SLICE`。正式实验使用九轮真实串口日志。
 
 ## 3. 协议与 CSV
 

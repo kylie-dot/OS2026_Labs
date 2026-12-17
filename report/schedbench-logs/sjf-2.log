@@ -1,0 +1,104 @@
++ cc kern/process/proc.c
++ ld bin/kernel
+
+OpenSBI v0.4 (Jul  2 2019 11:53:53)
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name          : QEMU Virt Machine
+Platform HART Features : RV64ACDFIMSU
+Platform Max HARTs     : 8
+Current Hart           : 0
+Firmware Base          : 0x80000000
+Firmware Size          : 112 KB
+Runtime SBI Version    : 0.1
+
+PMP0: 0x0000000080000000-0x000000008001ffff (A)
+PMP1: 0x0000000000000000-0xffffffffffffffff (A,R,W,X)
+(THU.CST) os is loading ...
+
+Special kernel symbols:
+  entry  0xc020004a (virtual)
+  etext  0xc0206220 (virtual)
+  edata  0xc02cdf50 (virtual)
+  end    0xc02f2508 (virtual)
+Kernel executable memory footprint: 970KB
+DTB Init
+HartID: 0
+DTB Address: 0x82200000
+Physical Memory from DTB:
+  Base: 0x0000000080000000
+  Size: 0x0000000008000000 (128 MB)
+  End:  0x0000000087ffffff
+DTB init completed
+memory management: default_pmm_manager
+check_alloc_page() succeeded!
+check_pgdir() succeeded!
+check_boot_pgdir() succeeded!
+use SLOB allocator
+kmalloc_init() succeeded!
+check_vma_struct() succeeded!
+check_vmm() succeeded.
+sched class: SJF_scheduler
+++ setup timer interrupts
+kernel_execve: pid = 2, name = "schedbench".
+SB_BEGIN version=1 parent=2
+SB_JOB case=mixed job=medium pid=3 iters=16000000 segment_iters=8000000 segments=2 plan_ms=0 release_ms=0 start_ms=0 status=354599937
+SB_JOB case=mixed job=short pid=4 iters=4000000 segment_iters=2000000 segments=2 plan_ms=0 release_ms=0 start_ms=0 status=928166145
+SB_JOB case=mixed job=long pid=5 iters=64000000 segment_iters=32000000 segments=2 plan_ms=0 release_ms=0 start_ms=0 status=302714881
+SB_JOB case=long_first job=long pid=6 iters=32000000 segment_iters=32000000 segments=1 plan_ms=0 release_ms=0 start_ms=460 status=344295425
+SB_JOB case=long_first job=short1 pid=7 iters=2000000 segment_iters=2000000 segments=1 plan_ms=0 release_ms=0 start_ms=460 status=13949057
+SB_JOB case=long_first job=short2 pid=8 iters=2000000 segment_iters=2000000 segments=1 plan_ms=0 release_ms=0 start_ms=460 status=13949057
+SB_JOB case=staggered job=long pid=9 iters=96000000 segment_iters=32000000 segments=3 plan_ms=0 release_ms=0 start_ms=640 status=949000193
+SB_JOB case=staggered job=short1 pid=10 iters=2000000 segment_iters=2000000 segments=1 plan_ms=30 release_ms=30 start_ms=640 status=13949057
+SB_JOB case=staggered job=short2 pid=11 iters=2000000 segment_iters=2000000 segments=1 plan_ms=80 release_ms=80 start_ms=640 status=13949057
+SB_END ok=1 jobs=9 expected=9
+all user-mode processes have quit.
+SB_TRACE_BEGIN policy=SJF_scheduler events=37 overflow=0 error=none parent=2
+SB_EVT seq=1 kind=READY tick=0 pid=3
+SB_EVT seq=2 kind=READY tick=0 pid=4
+SB_EVT seq=3 kind=READY tick=0 pid=5
+SB_EVT seq=4 kind=RUN tick=1 pid=3 estimate=5
+SB_EVT seq=5 kind=READY tick=6 pid=3
+SB_EVT seq=6 kind=RUN tick=6 pid=4 estimate=5
+SB_EVT seq=7 kind=READY tick=7 pid=4
+SB_EVT seq=8 kind=RUN tick=7 pid=4 estimate=1
+SB_EVT seq=9 kind=DONE tick=8 pid=4
+SB_EVT seq=10 kind=RUN tick=8 pid=5 estimate=5
+SB_EVT seq=11 kind=READY tick=24 pid=5
+SB_EVT seq=12 kind=RUN tick=24 pid=3 estimate=5
+SB_EVT seq=13 kind=DONE tick=29 pid=3
+SB_EVT seq=14 kind=RUN tick=29 pid=5 estimate=16
+SB_EVT seq=15 kind=DONE tick=46 pid=5
+SB_EVT seq=16 kind=READY tick=46 pid=6
+SB_EVT seq=17 kind=READY tick=46 pid=7
+SB_EVT seq=18 kind=READY tick=46 pid=8
+SB_EVT seq=19 kind=RUN tick=46 pid=6 estimate=5
+SB_EVT seq=20 kind=DONE tick=62 pid=6
+SB_EVT seq=21 kind=RUN tick=62 pid=7 estimate=5
+SB_EVT seq=22 kind=DONE tick=63 pid=7
+SB_EVT seq=23 kind=RUN tick=63 pid=8 estimate=5
+SB_EVT seq=24 kind=DONE tick=64 pid=8
+SB_EVT seq=25 kind=READY tick=64 pid=9
+SB_EVT seq=26 kind=READY tick=67 pid=10
+SB_EVT seq=27 kind=READY tick=72 pid=11
+SB_EVT seq=28 kind=RUN tick=72 pid=9 estimate=5
+SB_EVT seq=29 kind=READY tick=84 pid=9
+SB_EVT seq=30 kind=RUN tick=84 pid=10 estimate=5
+SB_EVT seq=31 kind=DONE tick=85 pid=10
+SB_EVT seq=32 kind=RUN tick=85 pid=11 estimate=5
+SB_EVT seq=33 kind=DONE tick=87 pid=11
+SB_EVT seq=34 kind=RUN tick=87 pid=9 estimate=12
+SB_EVT seq=35 kind=READY tick=101 pid=9
+SB_EVT seq=36 kind=RUN tick=101 pid=9 estimate=14
+SB_EVT seq=37 kind=DONE tick=112 pid=9
+SB_TRACE_END policy=SJF_scheduler events=37 overflow=0 error=none parent=2
+init check memory pass.
+QEMU: Terminated
+

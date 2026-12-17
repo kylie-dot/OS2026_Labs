@@ -1,0 +1,4 @@
+policy,case,tasks,runs,delayed_arrivals,max_arrival_delay_ms,mean_response_ticks,max_response_ticks,mean_turnaround_ticks,max_turnaround_ticks,mean_ready_wait_ticks,max_ready_wait_ticks
+rr,long_first,3,1,1,10,4,6,8.666666666666666,14,4.333333333333333,6
+rr,mixed,3,1,2,10,3.3333333333333335,5,22,36,10,12
+rr,staggered,3,1,2,30,2.3333333333333335,5,15.666666666666666,39,3,5

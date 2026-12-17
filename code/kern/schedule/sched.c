@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include <default_sched.h>
+#include <sched_bench.h>
 
 // the list of timer
 static list_entry_t timer_list;
@@ -19,6 +20,7 @@ sched_class_enqueue(struct proc_struct *proc)
     if (proc != idleproc)
     {
         sched_class->enqueue(rq, proc);
+        sched_bench_ready(proc);
     }
 }
 
@@ -26,6 +28,7 @@ static inline void
 sched_class_dequeue(struct proc_struct *proc)
 {
     sched_class->dequeue(rq, proc);
+    sched_bench_run(proc);
 }
 
 static inline struct proc_struct *
@@ -52,11 +55,18 @@ void sched_init(void)
 {
     list_init(&timer_list);
 
+#if defined(LAB6_SCHED_BENCH_FIFO)
+    sched_class = &fifo_sched_class;
+#elif defined(LAB6_SCHED_BENCH_SJF)
+    sched_class = &sjf_sched_class;
+#else
     sched_class = &default_sched_class;
+#endif
 
     rq = &__rq;
     rq->max_time_slice = MAX_TIME_SLICE;
     sched_class->init(rq);
+    sched_bench_init(sched_class->name);
 
     cprintf("sched class: %s\n", sched_class->name);
 }
@@ -92,6 +102,10 @@ schedule(void)
 {
     bool intr_flag;
     local_intr_save(intr_flag);
+    if (current->state == PROC_ZOMBIE)
+    {
+        sched_bench_done(current);
+    }
     current->need_resched = 0;
 
     if (current->state == PROC_RUNNABLE)

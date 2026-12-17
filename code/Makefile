@@ -158,6 +158,18 @@ KSRCDIR		+= kern/init \
 
 KCFLAGS		+= $(addprefix -I,$(KINCLUDE))
 
+ifneq ($(origin SCHED_BENCH_POLICY),undefined)
+ifeq ($(SCHED_BENCH_POLICY),rr)
+KCFLAGS += -DLAB6_SCHED_BENCH
+else ifeq ($(SCHED_BENCH_POLICY),fifo)
+KCFLAGS += -DLAB6_SCHED_BENCH -DLAB6_SCHED_BENCH_FIFO
+else ifeq ($(SCHED_BENCH_POLICY),sjf)
+KCFLAGS += -DLAB6_SCHED_BENCH -DLAB6_SCHED_BENCH_SJF
+else
+$(error SCHED_BENCH_POLICY must be rr, fifo, or sjf)
+endif
+endif
+
 $(call add_files_cc,$(call listf_cc,$(KSRCDIR)),kernel,$(KCFLAGS))
 
 KOBJS	= $(call read_packet,kernel libs)
@@ -212,15 +224,12 @@ TARGETS: $(TARGETS)
 .DEFAULT_GOAL := TARGETS
 
 QEMUOPTS = -hda $(UCOREIMG) -drive file=$(SWAPIMG),media=disk,cache=writeback
+QEMU_VIRT_OPTS = -machine virt -nographic -bios default \
+	-device loader,file=$(UCOREIMG),addr=0x80200000
 
 .PHONY: qemu spike
 qemu: $(UCOREIMG) $(SWAPIMG) $(SFSIMG)
-#	$(V)$(QEMU) -kernel $(UCOREIMG) -nographic
-	$(V)$(QEMU) \
-		-machine virt \
-		-nographic \
-		-bios default \
-		-device loader,file=$(UCOREIMG),addr=0x80200000
+	$(V)$(QEMU) $(QEMU_VIRT_OPTS)
 
 debug: $(UCOREIMG) $(SWAPIMG) $(SFSIMG)
 	$(V)$(QEMU) \
@@ -247,6 +256,12 @@ run-%: build-%
 
 run-nox-%: build-%
 	$(V)$(QEMU) -serial mon:stdio $(QEMUOPTS) -nographic
+
+ifdef SCHED_BENCH_POLICY
+.PHONY: run-nox-schedbench
+run-nox-schedbench: build-schedbench
+	$(V)$(QEMU) $(QEMU_VIRT_OPTS)
+endif
 
 build-%: touch
 	$(V)$(MAKE) $(MAKEOPTS) "DEFS+=-DTEST=$* -DTESTSTART=$(RUN_PREFIX)$*_out_start -DTESTSIZE=$(RUN_PREFIX)$*_out_size"

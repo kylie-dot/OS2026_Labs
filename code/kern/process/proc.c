@@ -5,6 +5,7 @@
 #include <pmm.h>
 #include <error.h>
 #include <sched.h>
+#include <sched_bench.h>
 #include <elf.h>
 #include <vmm.h>
 #include <trap.h>
@@ -828,7 +829,9 @@ static int
 user_main(void *arg)
 {
     (void)arg;
-#ifdef TEST
+#if defined(LAB6_SCHED_BENCH)
+    return KERNEL_EXECVE(schedbench);
+#elif defined(TEST)
     return KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE);
 #else
     return KERNEL_EXECVE(exit);
@@ -928,6 +931,7 @@ init_main(void *arg)
     assert(ret == -E_BAD_PROC);
     cprintf("all user-mode processes have quit.\n");
     assert(initproc->cptr == NULL && nr_process == 2);
+    sched_bench_dump();
     assert(nr_free_pages() * PGSIZE + slob_free_bytes() == free_bytes_before);
     assert(kallocated() == allocated_before);
     cprintf("init check memory pass.\n");
